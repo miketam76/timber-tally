@@ -1,4 +1,4 @@
-// UI.js - Rendering and input handling
+// UI.js - Rendering, sprite caching, and input handling
 
 class GameUI {
     constructor() {
@@ -11,6 +11,15 @@ class GameUI {
         this.levelDisplay = document.getElementById('level');
         this.linesLeftDisplay = document.getElementById('linesLeft');
         this.finalScoreDisplay = document.getElementById('finalScore');
+
+        // Cached DOM values to avoid 60fps DOM writes
+        this.lastRenderedScore = null;
+        this.lastRenderedLevel = null;
+        this.lastRenderedLinesLeft = null;
+
+        // Offscreen sprite & background caches for lag-free 60fps rendering
+        this.logSpriteCache = new Map();
+        this.riverBackdropCanvas = this.createRiverBackdropCache();
 
         this.startOverlay = document.getElementById('startOverlay');
         this.aboutOverlay = document.getElementById('aboutOverlay');
@@ -40,7 +49,7 @@ class GameUI {
         this.winFinalScoreDisplay = document.getElementById('winFinalScore');
         this.winSubtitle = document.querySelector('.win-subtitle');
 
-        // Ending sequence overlay (5 scenes)
+        // Ending sequence overlay
         this.endingOverlay = document.getElementById('endingOverlay');
         this.endingImage = document.getElementById('endingImage');
         this.endingText = document.getElementById('endingText');
@@ -48,10 +57,7 @@ class GameUI {
         this.endingNextBtn = document.getElementById('endingNextBtn');
         this.endingCloseBtn = document.getElementById('endingCloseBtn');
         this.endingProgress = document.getElementById('endingProgress');
-        // Ending variants selected by final score. Scenes below map to the three endings:
-        // - tradition: Tradition Ending (Humble Hauler)
-        // - expansion: Expansion Ending (Seasoned Shipper)
-        // - township: Township Ending (Legend of the Woods)
+
         this.endingVariants = {
             tradition: [
                 {
@@ -107,7 +113,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             ]
         };
 
-        // Default scenes; will be replaced at run end depending on score
         this.endingScenes = this.endingVariants.township.slice();
         this.currentEndingIndex = 0;
 
@@ -139,7 +144,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.musicDropdownToggle = document.getElementById('musicDropdownToggle');
         this.musicDropdownOptions = document.getElementById('musicDropdownOptions');
 
-        // Music buttons
         this.musicButtons = {
             morningWhistle: document.getElementById('musicWoodland'),
             riverJig: document.getElementById('musicZen'),
@@ -157,7 +161,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
 
         // Input debouncing
         this.inputDebounce = {};
-        this.debounceDelay = 50; // ms
+        this.debounceDelay = 50;
         this.mobileHoldDelay = 95;
         this.mobileHoldInterval = 55;
         this.mobileHoldTimers = {};
@@ -166,9 +170,9 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.gameStarted = false;
         this.gameOverShown = false;
         this.gameWonShown = false;
-        this.keysPressed = {}; // Track which keys are currently pressed
+        this.keysPressed = {};
 
-        // Touch gesture tuning for mobile responsiveness
+        // Touch gesture tuning
         this.touchStartX = null;
         this.touchStartY = null;
         this.touchMoved = false;
@@ -183,7 +187,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.gamepadPolling = false;
         this.lastGamepadState = { buttons: [], axes: [] };
 
-        // Define mappable actions
         this.mappableActions = [
             { id: 'left', name: 'Move Left' },
             { id: 'right', name: 'Move Right' },
@@ -194,28 +197,24 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         ];
         this.currentSetupStep = 0;
 
-        // Load mapping or use defaults (axes vs buttons)
         const savedMappingStr = localStorage.getItem('TimberTally_gamepadMapping');
         const savedMapping = savedMappingStr ? JSON.parse(savedMappingStr) : null;
         this.gamepadMapping = savedMapping || {
-            left: { type: 'axis', index: 0, direction: -1 }, // Left stick left
-            right: { type: 'axis', index: 0, direction: 1 },  // Left stick right
-            rotate: { type: 'button', index: 0 },             // A/Cross
-            softDrop: { type: 'axis', index: 1, direction: 1 },// Left stick down
-            hardDrop: { type: 'button', index: 1 },           // B/Circle
-            pause: { type: 'button', index: 9 }               // Start/Options
+            left: { type: 'axis', index: 0, direction: -1 },
+            right: { type: 'axis', index: 0, direction: 1 },
+            rotate: { type: 'button', index: 0 },
+            softDrop: { type: 'axis', index: 1, direction: 1 },
+            hardDrop: { type: 'button', index: 1 },
+            pause: { type: 'button', index: 9 }
         };
 
         const savedGhostPieceEnabled = localStorage.getItem('TimberTally_ghostPieceEnabled');
         this.ghostPieceEnabled = savedGhostPieceEnabled === null ? true : savedGhostPieceEnabled === 'true';
         this.updateGhostPieceToggleUI();
-        // End Gamepad state
 
         // Contract summary callbacks
         game.onContractSummaryStart = (summary) => {
             if (!this.contractOverlay) return;
-
-            // Pause background music while contract summary is shown.
             musicManager.pauseMusic();
 
             if (this.contractTitle) {
@@ -244,29 +243,105 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             this.contractOverlay.classList.add('hidden');
         };
 
-        // Ending navigation handlers
         if (this.endingPrevBtn) this.endingPrevBtn.addEventListener('click', () => this.showEndingScene(this.currentEndingIndex - 1));
         if (this.endingNextBtn) this.endingNextBtn.addEventListener('click', () => this.showEndingScene(this.currentEndingIndex + 1));
         if (this.endingCloseBtn) this.endingCloseBtn.addEventListener('click', () => this.closeEndingSequence());
 
         this.initializeEventListeners();
-        this.startGameLoop(); // Always start rendering loop
+        this.startGameLoop();
+    }
+
+    // --- OFFSCREEN CACHING FOR LAG-FREE 60FPS RENDERING ---
+
+    createRiverBackdropCache() {
+        const off = document.createElement('canvas');
+        off.width = this.canvas.width;
+        off.height = this.canvas.height;
+        const octx = off.getContext('2d');
+
+        // Deep river water gradient
+        const waterGradient = octx.createLinearGradient(0, 0, 0, off.height);
+        waterGradient.addColorStop(0, '#183e52');
+        waterGradient.addColorStop(0.45, '#102e42');
+        waterGradient.addColorStop(1, '#071a28');
+        octx.fillStyle = waterGradient;
+        octx.fillRect(0, 0, off.width, off.height);
+
+        // Channel depth shading
+        const edgeFade = octx.createLinearGradient(0, 0, off.width, 0);
+        edgeFade.addColorStop(0, 'rgba(13, 36, 49, 0.9)');
+        edgeFade.addColorStop(0.12, 'rgba(23, 68, 88, 0.12)');
+        edgeFade.addColorStop(0.5, 'rgba(64, 133, 160, 0.08)');
+        edgeFade.addColorStop(0.88, 'rgba(23, 68, 88, 0.12)');
+        edgeFade.addColorStop(1, 'rgba(13, 36, 49, 0.9)');
+        octx.fillStyle = edgeFade;
+        octx.fillRect(0, 0, off.width, off.height);
+
+        // Riverbanks
+        const bankWidth = 18;
+        const leftBank = octx.createLinearGradient(0, 0, bankWidth + 16, 0);
+        leftBank.addColorStop(0, 'rgba(34, 19, 12, 0.55)');
+        leftBank.addColorStop(1, 'rgba(34, 19, 12, 0)');
+        octx.fillStyle = leftBank;
+        octx.fillRect(0, 0, bankWidth + 16, off.height);
+
+        const rightBank = octx.createLinearGradient(off.width - bankWidth - 16, 0, off.width, 0);
+        rightBank.addColorStop(0, 'rgba(34, 19, 12, 0)');
+        rightBank.addColorStop(1, 'rgba(34, 19, 12, 0.55)');
+        octx.fillStyle = rightBank;
+        octx.fillRect(off.width - bankWidth - 16, 0, bankWidth + 16, off.height);
+
+        // Subtle grid lines baked into backdrop
+        octx.strokeStyle = 'rgba(178, 226, 255, 0.13)';
+        octx.lineWidth = 0.5;
+        for (let x = 0; x <= game.BOARD_WIDTH; x++) {
+            octx.beginPath();
+            octx.moveTo(x * game.CELL_SIZE, 0);
+            octx.lineTo(x * game.CELL_SIZE, off.height);
+            octx.stroke();
+        }
+        for (let y = 0; y <= game.BOARD_HEIGHT; y++) {
+            octx.beginPath();
+            octx.moveTo(0, y * game.CELL_SIZE);
+            octx.lineTo(off.width, y * game.CELL_SIZE);
+            octx.stroke();
+        }
+
+        return off;
+    }
+
+    getCachedLogSprite(size, color, isPreview, renderInfo) {
+        const n = renderInfo && renderInfo.neighbors ? renderInfo.neighbors : { left: false, right: false, up: false, down: false };
+        const e = renderInfo && renderInfo.endCaps ? renderInfo.endCaps : { left: !n.left, right: !n.right, up: false, down: false };
+        const key = `${size}|${color}|${isPreview ? 1 : 0}|${n.left ? 1 : 0}${n.right ? 1 : 0}${n.up ? 1 : 0}${n.down ? 1 : 0}|${e.left ? 1 : 0}${e.right ? 1 : 0}${e.up ? 1 : 0}${e.down ? 1 : 0}`;
+
+        if (this.logSpriteCache.has(key)) {
+            return this.logSpriteCache.get(key);
+        }
+
+        // Pad sprite canvas by 2px on each side so neighbor bridges never clip
+        const pad = 2;
+        const sprite = document.createElement('canvas');
+        sprite.width = size + pad * 2;
+        sprite.height = size + pad * 2;
+        const sctx = sprite.getContext('2d');
+
+        this.renderLogToContext(pad, pad, size, color, sctx, isPreview, renderInfo);
+        this.logSpriteCache.set(key, sprite);
+        return sprite;
     }
 
     // Initialize event listeners
     initializeEventListeners() {
-        // Keyboard controls
         document.addEventListener('keydown', (e) => this.handleKeyDown(e));
         document.addEventListener('keyup', (e) => this.handleKeyUp(e));
 
-        // Touch gestures remain for larger screens only.
         if (!this.isMobileViewport()) {
             this.canvas.addEventListener('touchstart', (e) => this.handleTouchStart(e), { passive: false });
             this.canvas.addEventListener('touchmove', (e) => this.handleTouchMove(e), { passive: false });
             this.canvas.addEventListener('touchend', (e) => this.handleTouchEnd(e), { passive: false });
         }
 
-        // Button controls
         this.startBtn.addEventListener('click', () => this.startGame());
         if (this.gamepadSetupBtn) this.gamepadSetupBtn.addEventListener('click', () => this.startGamepadSetup());
         if (this.gamepadSetupCancelBtn) this.gamepadSetupCancelBtn.addEventListener('click', () => this.cancelGamepadSetup());
@@ -283,21 +358,18 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (this.winMainMenuBtn) this.winMainMenuBtn.addEventListener('click', () => this.showMainMenu());
         if (this.contractOkBtn) this.contractOkBtn.addEventListener('click', () => this.dismissContractSummary());
 
-        // Music dropdown toggle
         if (this.musicDropdownToggle) {
             this.musicDropdownToggle.addEventListener('click', () => {
                 this.musicDropdownOptions.classList.toggle('hidden');
             });
         }
 
-        // In-game music dropdown toggle
         if (this.inGameMusicToggle) {
             this.inGameMusicToggle.addEventListener('click', () => {
                 this.inGameMusicOptions.classList.toggle('hidden');
             });
         }
 
-        // Music theme selector (Start Menu)
         Object.entries(this.musicButtons).forEach(([theme, btn]) => {
             btn.addEventListener('click', () => {
                 this.selectMusic(theme);
@@ -305,7 +377,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             });
         });
 
-        // Music theme selector (In-Game)
         Object.entries(this.inGameMusicButtons).forEach(([theme, btn]) => {
             btn.addEventListener('click', () => {
                 this.selectMusic(theme);
@@ -313,14 +384,12 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             });
         });
 
-        // Hardware Gamepad connection listeners
         window.addEventListener('gamepadconnected', (e) => this.handleGamepadConnected(e));
         window.addEventListener('gamepaddisconnected', (e) => this.handleGamepadDisconnected(e));
 
-        // Initial gamepad check (sometimes gamepads are connected before event is attached)
         this.checkInitialGamepad();
-
         this.bindMobileGamepadControls();
+
         window.addEventListener('resize', () => {
             this.updateMobileControlsVisibility();
             this.updateGamepadSetupButtonVisibility();
@@ -377,9 +446,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
     }
 
     handleGamepadConnected(e) {
-        console.log("Gamepad connected at index %d: %s. %d buttons, %d axes.",
-            e.gamepad.index, e.gamepad.id,
-            e.gamepad.buttons.length, e.gamepad.axes.length);
         this.gamepadConnected = true;
         this.updateGamepadSetupButtonVisibility();
 
@@ -390,8 +456,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
     }
 
     handleGamepadDisconnected(e) {
-        console.log("Gamepad disconnected from index %d: %s",
-            e.gamepad.index, e.gamepad.id);
         const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
         const hasGamepad = Array.from(gamepads).some(gp => gp !== null);
         if (!hasGamepad) {
@@ -423,7 +487,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             this.gamepadSetupCurrentStep.textContent = (this.currentSetupStep + 1).toString();
             this.gamepadSetupTotalSteps.textContent = this.mappableActions.length.toString();
         } else {
-            // Setup complete
             this.gamepadSetupActive = false;
             this.gamepadModal.classList.add('hidden');
             localStorage.setItem('TimberTally_gamepadMapping', JSON.stringify(this.gamepadMapping));
@@ -434,7 +497,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (!this.gamepadPolling) return;
 
         if (this.isMobileViewport()) {
-            // Wait for viewport to change or disconnect
             requestAnimationFrame(() => this.pollGamepad());
             return;
         }
@@ -445,7 +507,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             return;
         }
 
-        const gp = gamepads[0]; // Just use first connected gamepad for now
+        const gp = gamepads[0];
         if (!gp) {
             requestAnimationFrame(() => this.pollGamepad());
             return;
@@ -453,11 +515,10 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
 
         if (this.gamepadSetupActive) {
             this.handleGamepadSetupInput(gp);
-        } else if (this.gameStarted && !this.gameOverShown && !game.isContractSummaryActive) {
+        } else if (this.gameStarted && !this.gameOverShown && !game.isContractReview) {
             this.handleGamepadGameInput(gp);
         }
 
-        // Store current state for delta processing in next frame
         this.lastGamepadState = {
             buttons: gp.buttons ? Array.from(gp.buttons).map(b => b ? b.pressed : false) : [],
             axes: gp.axes ? [...gp.axes] : [],
@@ -471,7 +532,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         const action = this.mappableActions[this.currentSetupStep];
         if (!action) return;
 
-        // Check for button presses
         for (let i = 0; i < gp.buttons.length; i++) {
             if (gp.buttons[i].pressed && (!this.lastGamepadState.buttons || !this.lastGamepadState.buttons[i])) {
                 this.gamepadMapping[action.id] = { type: 'button', index: i };
@@ -481,7 +541,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             }
         }
 
-        // Check for axis movement (> 0.5 threshold)
         for (let i = 0; i < gp.axes.length; i++) {
             const value = gp.axes[i];
             const prevValue = this.lastGamepadState.axes ? this.lastGamepadState.axes[i] : 0;
@@ -498,7 +557,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
     handleGamepadGameInput(gp) {
         if (!game) return;
 
-        // Helper to check if mapped input is active
         const isInputActive = (mappingId) => {
             if (!gp || !gp.buttons || !gp.axes) return false;
             const map = this.gamepadMapping[mappingId];
@@ -515,7 +573,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             return false;
         };
 
-        // Helper to check if mapped input was just pressed (for single-fire actions)
         const isInputJustPressed = (mappingId) => {
             if (!gp || !gp.buttons || !gp.axes) return false;
             const map = this.gamepadMapping[mappingId];
@@ -534,15 +591,13 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             return false;
         };
 
-        // Pause
         if (isInputJustPressed('pause')) {
             this.togglePause();
-            return; // Don't process other inputs while pausing
+            return;
         }
 
-        if (game.isPaused) return;
+        if (game.paused) return;
 
-        // One-off actions
         if (isInputJustPressed('rotate')) {
             game.rotatePiece();
         }
@@ -552,11 +607,9 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             }
         }
 
-        // Continuous actions (need rate limiting, reusing touch/keyboard logic concept)
         const now = Date.now();
         if (!this.lastGamepadActionTime) this.lastGamepadActionTime = {};
-
-        const actionDelay = 100; // ms between continuous moves
+        const actionDelay = 100;
 
         if (isInputActive('left')) {
             if (!this.lastGamepadActionTime.left || now - this.lastGamepadActionTime.left > actionDelay) {
@@ -577,11 +630,9 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         }
 
         if (isInputActive('softDrop')) {
-            if (!this.lastGamepadActionTime.softDrop || now - this.lastGamepadActionTime.softDrop > 50) { // arbitrary fast speed
+            if (!this.lastGamepadActionTime.softDrop || now - this.lastGamepadActionTime.softDrop > 50) {
                 if (game.startSoftDrop) {
                     game.startSoftDrop();
-                } else {
-                    game.movePieceDown();
                 }
                 this.lastGamepadActionTime.softDrop = now;
             }
@@ -693,27 +744,22 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         }
     }
 
-    // Keyboard event handler
     handleKeyDown(e) {
         const key = e.key.toLowerCase();
         const now = Date.now();
 
-        // Track key press
         this.keysPressed[key] = true;
 
-        // Check if down key is pressed with other action keys
         const isDownPressed = this.keysPressed['arrowdown'] || this.keysPressed['s'];
         const isActionKey = ['arrowleft', 'a', 'arrowright', 'd', 'arrowup', 'w', 'x', ' '].includes(key);
 
-        // If down is held and any other action key is pressed, hard drop
         if (isDownPressed && isActionKey && key !== 'arrowdown' && key !== 's') {
             e.preventDefault();
-            game.endSoftDrop(); // End soft drop first
-            game.dropPieceToBottom(); // Hard drop
+            game.endSoftDrop();
+            game.dropPieceToBottom();
             return;
         }
 
-        // Prevent rapid repeated inputs for movement
         if (['arrowleft', 'a', 'arrowright', 'd', 'arrowup', 'w', 'x', 'arrowdown', 's'].includes(key)) {
             if (this.inputDebounce[key] && now - this.inputDebounce[key] < this.debounceDelay) {
                 return;
@@ -745,7 +791,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
                 break;
             case ' ':
                 e.preventDefault();
-                game.dropPieceToBottom(); // Space = hard drop
+                game.dropPieceToBottom();
                 break;
             case 'p':
                 e.preventDefault();
@@ -754,7 +800,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         }
     }
 
-    // Keyboard up event handler - end soft drop
     handleKeyUp(e) {
         const key = e.key.toLowerCase();
         this.keysPressed[key] = false;
@@ -764,13 +809,12 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         }
     }
 
-    // Touch controls
     handleTouchStart(e) {
         if (this.isMobileViewport()) return;
-        e.preventDefault(); // Prevent scrolling
+        e.preventDefault();
         this.touchStartX = e.touches[0].clientX;
         this.touchStartY = e.touches[0].clientY;
-        this.touchMoved = false; // Track if it's a tap or swipe
+        this.touchMoved = false;
     }
 
     handleTouchMove(e) {
@@ -797,28 +841,20 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             this.touchMoved = true;
 
             if (horizontalSwipe) {
-                // Horizontal swipe
                 if (diffX > 0) {
                     game.movePieceRight();
-                    audioManager.playSoundMove();
                 } else {
                     game.movePieceLeft();
-                    audioManager.playSoundMove();
                 }
-                // Reset X to allow continuous movement
                 this.touchStartX = touchEndX;
             } else {
-                // Vertical swipe
                 if (diffY > 0) {
-                    // Swipe down - soft drop
                     game.startSoftDrop();
                     this.touchStartY = touchEndY;
                 } else {
-                    // Swipe up - hard drop (requires a larger upward movement)
                     if (absDiffY > this.touchHardDropThreshold) {
                         game.dropPieceToBottom();
                         game.placePiece();
-                        audioManager.playSoundLock();
                     }
                     this.touchStartY = touchEndY;
                 }
@@ -831,10 +867,8 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         e.preventDefault();
         game.endSoftDrop();
 
-        // If the user just tapped without swiping, rotate the piece
         if (!this.touchMoved && this.touchStartX !== null && this.touchStartY !== null) {
             game.rotatePiece();
-            audioManager.playSoundRotate();
         }
 
         this.touchStartX = null;
@@ -842,7 +876,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.touchMoved = false;
     }
 
-    // Toggle pause state
     togglePause() {
         if (game.isContractReview) return;
 
@@ -850,48 +883,41 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (game.paused) {
             this.pauseBtn.textContent = '▶️';
             if (this.btnPauseMobile) this.btnPauseMobile.textContent = '▶';
-            // Pause music by stopping playback
             musicManager.pauseMusic();
         } else {
             this.pauseBtn.textContent = '⏸️';
             if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
-            // Resume music
             musicManager.resumeMusic();
         }
     }
 
-    // Toggle mute
     toggleMute() {
         const isMuted = audioManager.toggleMute();
         musicManager.toggleMute(isMuted);
         this.muteBtn.textContent = isMuted ? '🔇' : '🔊';
     }
 
-    // Start the game
     startGame() {
         audioManager.playSoundHandshake();
         this.startOverlay.classList.add('hidden');
         if (this.aboutOverlay) this.aboutOverlay.classList.add('hidden');
         this.gameOverShown = false;
         this.gameWonShown = false;
-        this.gameStarted = true; // Mark game as started
-        game.paused = false; // Unpause the game
+        this.gameStarted = true;
+        game.paused = false;
         this.pauseBtn.textContent = '⏸️';
         if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
         if (this.gameOverOverlay) this.gameOverOverlay.classList.add('hidden');
         if (this.gameWinOverlay) this.gameWinOverlay.classList.add('hidden');
         this.updateMobileControlsVisibility();
 
-        // Start playing selected music
         const selectedTheme = Object.entries(this.musicButtons)
             .find(([_, btn]) => btn.classList.contains('active'))?.[0] || 'morningWhistle';
         musicManager.stopAll();
-        musicManager.playTheme(selectedTheme); // Async - runs in background
+        musicManager.playTheme(selectedTheme);
     }
 
-    // Music theme selection
     selectMusic(theme) {
-        // Update UI - mark this theme as active
         Object.entries(this.musicButtons).forEach(([t, btn]) => {
             if (btn) btn.classList.toggle('active', t === theme);
         });
@@ -899,45 +925,32 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             if (btn) btn.classList.toggle('active', t === theme);
         });
 
-        // Ensure both dropdown toggles reflect the latest selection (so they stay in sync)
         if (this.musicDropdownToggle && this.musicButtons[theme]) {
             this.musicDropdownToggle.innerHTML = `🎵 SELECT MUSIC: ${this.musicButtons[theme].innerHTML.trim()} ▾`;
         }
         if (this.inGameMusicToggle && this.inGameMusicButtons[theme]) {
-            // Keep the in-game toggle as an icon to save space
             this.inGameMusicToggle.innerHTML = `🎵`;
         }
 
-        // Keep selection stable while the contract summary is blocking gameplay.
-        if (game.isContractReview) {
-            return;
-        }
+        if (game.isContractReview) return;
+        if (musicManager.currentTheme === theme && musicManager.isPlaying) return;
 
-        // Prevent unnecessary restarts if the selected theme is already running.
-        if (musicManager.currentTheme === theme && musicManager.isPlaying) {
-            return;
-        }
-
-        // Do not preview music in the main menu or while paused/game over.
-        // Music should start only when gameplay starts/resumes.
         const isActivelyPlaying = this.gameStarted && !game.paused && !game.gameOver;
         if (!isActivelyPlaying) {
-            // Keep the selected theme for the next game start/restart.
             musicManager.currentTheme = theme;
             return;
         }
 
         musicManager.currentTheme = theme;
-        musicManager.playTheme(theme); // Async - runs in background
+        musicManager.playTheme(theme);
     }
 
-    // Restart game
     restartGame() {
         this.gameOverShown = false;
         this.gameWonShown = false;
-        this.gameStarted = true; // Mark game as started
+        this.gameStarted = true;
         game.restart();
-        game.paused = false; // Unpause the game
+        game.paused = false;
         this.pauseBtn.textContent = '⏸️';
         if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
         this.gameOverOverlay.classList.add('hidden');
@@ -945,37 +958,28 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (this.contractOverlay) this.contractOverlay.classList.add('hidden');
         this.updateMobileControlsVisibility();
 
-        // Resume music
         const selectedTheme = Object.entries(this.musicButtons)
             .find(([_, btn]) => btn.classList.contains('active'))?.[0] || 'morningWhistle';
         musicManager.stopAll();
-        musicManager.playTheme(selectedTheme); // Async - runs in background
+        musicManager.playTheme(selectedTheme);
     }
 
-    // Go back to main menu
     showMainMenu() {
-        // First, ensure all overlays are hidden
         this.gameOverOverlay.classList.add('hidden');
         if (this.gameWinOverlay) this.gameWinOverlay.classList.add('hidden');
         if (this.contractOverlay) this.contractOverlay.classList.add('hidden');
         if (this.aboutOverlay) this.aboutOverlay.classList.add('hidden');
 
-        // Reset game state
         this.gameOverShown = false;
-        this.gameStarted = false; // Mark game as not started
+        this.gameStarted = false;
         game.paused = true;
-
-        // Reset game board
         game.restart();
 
-        // Stop music
         musicManager.stopAll();
         this.pauseBtn.textContent = '⏸️';
         if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
 
         this.updateMobileControlsVisibility();
-
-        // Finally, show the start overlay
         this.startOverlay.classList.remove('hidden');
     }
 
@@ -993,34 +997,25 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         }
     }
 
-    // End game during gameplay
     endGame() {
-        // First, ensure all overlays are hidden
         this.gameOverOverlay.classList.add('hidden');
         if (this.gameWinOverlay) this.gameWinOverlay.classList.add('hidden');
         if (this.contractOverlay) this.contractOverlay.classList.add('hidden');
         if (this.aboutOverlay) this.aboutOverlay.classList.add('hidden');
 
-        // Reset game state
         this.gameOverShown = false;
-        this.gameStarted = false; // Mark game as not started
+        this.gameStarted = false;
         game.paused = true;
-
-        // Reset game board
         game.restart();
 
-        // Stop music
         musicManager.stopAll();
         this.pauseBtn.textContent = '⏸️';
         if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
 
         this.updateMobileControlsVisibility();
-
-        // Finally, show the start overlay
         this.startOverlay.classList.remove('hidden');
     }
 
-    // Show game over screen
     showGameOver() {
         this.finalScoreDisplay.textContent = this.formatCurrency(game.score);
         this.gameStarted = false;
@@ -1029,33 +1024,24 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (this.btnPauseMobile) this.btnPauseMobile.textContent = '⏸';
         if (this.contractOverlay) this.contractOverlay.classList.add('hidden');
 
-        // Save score and update leaderboard first
         gameStorage.saveScore(game.score, game.level);
         this.updateLeaderboardDisplay();
 
-        // Determine whether to show an ending sequence on game-over
         const level = (typeof game !== 'undefined' && game && game.level) ? game.level : 1;
         const variant = this.chooseEndingVariant ? this.chooseEndingVariant(game.score) : null;
-
-        // Show ending on game-over only if player has passed level 9 (strictly > 9)
-        // and a variant was selected based on earnings.
         const showEndingOnDeath = Boolean(variant) && (level > 9);
 
         if (showEndingOnDeath) {
-            // Start the ending story sequence instead of the regular game-over modal.
             this.startEndingSequence();
             this.updateMobileControlsVisibility();
             return;
         }
 
-        // Fallback: show the regular game-over overlay
         this.gameOverOverlay.classList.remove('hidden');
         this.updateMobileControlsVisibility();
     }
 
-    // Show winner screen at level cap
     showGameWon() {
-        // Start ending story sequence instead of immediate credit screen
         this.gameStarted = false;
         game.paused = true;
         musicManager.stopAll();
@@ -1069,42 +1055,24 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
 
     startEndingSequence() {
         if (!this.endingOverlay) return;
-        // Choose ending variant by player's final score (game.score)
         const variant = this.chooseEndingVariant ? this.chooseEndingVariant(game.score) : 'township';
-
         this.endingScenes = (this.endingVariants[variant] || this.endingVariants.township).slice();
 
         this.currentEndingIndex = 0;
         this.showEndingScene(0);
         this.endingOverlay.classList.remove('hidden');
-        // Pause background audio; play a soft theme if available
         musicManager.pauseMusic();
         this.enableModalScroll(this.endingOverlay);
     }
 
-    // Map final score (points) to an ending variant key
     chooseEndingVariant(score) {
-        // Convert points to dollars at $0.01/point for readable thresholds
         const dollars = score / 100;
-
-        // Ending requirements:
-        // - Ending 1 & 2: require level > 9
-        // - Ending 3: require level > 14
         const level = (typeof game !== 'undefined' && game && game.level) ? game.level : 1;
 
-        // Ending 3: requires level > 14 and earnings > $1000
         if (level > 14 && dollars > 1000) return 'township';
-
-        // Ending 1 & 2: require level > 9
         if (!(level > 9)) return null;
-
-        // Ending 2: $450-$1000 (inclusive boundaries)
         if (dollars > 450 && dollars <= 1000) return 'expansion';
-
-        // Ending 1: $250-$450 (inclusive lower boundary)
         if (dollars >= 250) return 'tradition';
-
-        // Below $250: no valid ending
         return null;
     }
 
@@ -1114,7 +1082,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.currentEndingIndex = clamped;
         const scene = this.endingScenes[clamped];
 
-        // Image handling
         if (scene.image) {
             this.endingImage.src = scene.image;
             this.endingImage.alt = `Ending scene ${clamped + 1}`;
@@ -1125,13 +1092,9 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             this.endingImage.style.display = 'none';
         }
 
-        // Text
         if (this.endingText) this.endingText.textContent = scene.text || '';
-
-        // Buttons
         if (this.endingPrevBtn) this.endingPrevBtn.disabled = clamped === 0;
         if (this.endingNextBtn) this.endingNextBtn.disabled = clamped === this.endingScenes.length - 1;
-
         if (this.endingProgress) this.endingProgress.textContent = `Scene ${clamped + 1} / ${this.endingScenes.length}`;
     }
 
@@ -1139,9 +1102,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         if (!this.endingOverlay) return;
         this.disableModalScroll(this.endingOverlay);
         this.endingOverlay.classList.add('hidden');
-        // After the story, show the credits/modal that existed previously
 
-        // Check for BEST TIMBER TALLY EVER achievement
         const level = (typeof game !== 'undefined' && game && game.level) ? game.level : 1;
         const dollars = game.score / 100;
         const isBestTimberId = level >= 20 && dollars > 1000;
@@ -1152,8 +1113,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
                 ? `✨ BEST TIMBER TALLY EVER! ✨\n${scoreText}`
                 : scoreText;
         }
-        // Set appropriate subtitle: only show the "final level" message when the
-        // player actually finished level 20. Otherwise show the current contract level.
         if (this.winSubtitle) {
             if (level >= 20) {
                 this.winSubtitle.textContent = 'You finished the final level of Timber Tally.';
@@ -1203,7 +1162,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         content.setAttribute('tabindex', '0');
         content.focus();
 
-        // handlers stored on the overlay so they can be removed later
         const wheelHandler = (e) => {
             e.preventDefault();
             content.scrollTop += e.deltaY;
@@ -1240,7 +1198,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         overlay._modalScrollHandlers = null;
     }
 
-    // Update leaderboard display
     updateLeaderboardDisplay() {
         const scores = gameStorage.getLeaderboard();
         if (!this.gameOverLeaderboardList) return;
@@ -1272,102 +1229,66 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         })}`;
     }
 
-    // Render game board
+    // --- RENDERING ---
+
     renderBoard() {
         const now = Date.now();
         const flow = (now % 9000) / 9000;
 
-        // Clear canvas
-        const waterGradient = this.ctx.createLinearGradient(0, 0, 0, this.canvas.height);
-        waterGradient.addColorStop(0, '#183e52');
-        waterGradient.addColorStop(0.45, '#102e42');
-        waterGradient.addColorStop(1, '#071a28');
-        this.ctx.fillStyle = waterGradient;
-        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        // Blit pre-cached river backdrop & grid in one fast drawImage call
+        this.ctx.drawImage(this.riverBackdropCanvas, 0, 0);
 
-        // River current and banks.
-        this.drawRiverBackground(flow);
+        // Lightweight animated water ripples & reeds
+        this.drawRiverAnimation(flow);
 
-        // Draw grid
-        this.ctx.strokeStyle = 'rgba(178, 226, 255, 0.14)';
-        this.ctx.lineWidth = 0.45;
-        for (let x = 0; x <= game.BOARD_WIDTH; x++) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(x * game.CELL_SIZE, 0);
-            this.ctx.lineTo(x * game.CELL_SIZE, this.canvas.height);
-            this.ctx.stroke();
-        }
-        for (let y = 0; y <= game.BOARD_HEIGHT; y++) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(0, y * game.CELL_SIZE);
-            this.ctx.lineTo(this.canvas.width, y * game.CELL_SIZE);
-            this.ctx.stroke();
-        }
-
-        // Draw placed pieces
-        const pendingLines = game.pendingClear ? new Set(game.pendingClear.lines) : null;
+        // Draw placed log cells using cached sprites
         for (let y = 0; y < game.BOARD_HEIGHT; y++) {
-            if (pendingLines && pendingLines.has(y)) {
-                continue;
-            }
             for (let x = 0; x < game.BOARD_WIDTH; x++) {
-                if (game.board[y][x]) {
-                    this.drawCell(x, y, game.board[y][x], this.ctx);
+                const cellColor = game.board[y][x];
+                if (cellColor) {
+                    this.drawCell(x, y, cellColor, this.ctx);
                 }
             }
         }
 
-        // During shipment, move the full line(s) off-screen before they are removed.
-        this.drawPendingClearRows(now);
-
-        // Draw line clear flash effect
-        const clearFlashDuration = 150; // ms
+        // Crisp golden flash on cleared lines
+        const clearFlashDuration = 220;
         if (game.lastClearedLines && game.lastClearedLines.length > 0) {
             const timeSinceClear = now - game.lastClearedTime;
             if (timeSinceClear < clearFlashDuration) {
-                // Flash effect for cleared lines (use warm wood accent color)
                 const opacity = 1 - (timeSinceClear / clearFlashDuration);
-                // Theme color: rgb(177,122,72) / hex #b17a48
-                this.ctx.fillStyle = `rgba(177, 122, 72, ${opacity * 0.6})`;
+                this.ctx.fillStyle = `rgba(255, 224, 130, ${opacity * 0.65})`;
                 game.lastClearedLines.forEach(y => {
                     this.ctx.fillRect(0, y * game.CELL_SIZE, this.canvas.width, game.CELL_SIZE);
                 });
             }
         }
 
-        // Draw line clear message pop-up
+        // Line clear message pop-up
         if (game.lastClearMessage) {
-            const messageDisplayDuration = 800; // ms
+            const messageDisplayDuration = 850;
             const timeSinceMessage = now - game.lastClearMessageTime;
             if (timeSinceMessage < messageDisplayDuration) {
-                // Fade out effect
                 const progress = timeSinceMessage / messageDisplayDuration;
                 const opacity = 1 - progress;
-
-                // Scale animation - starts bigger, shrinks and fades
-                const scale = 1 + (0.3 * (1 - progress));
-
-                // Vertical movement - moves up
+                const scale = 1 + (0.28 * (1 - progress));
                 const moveUp = progress * 40;
-
-                // Draw message with special styling for Stacker
                 this.drawClearMessage(game.lastClearMessage, opacity, scale, moveUp);
             }
         }
 
-        // Draw a short shipment animation after a successful line delivery.
+        // Non-blocking steamboat shipment animation across the river
         this.drawShipmentAnimation(now);
 
-        // Draw piece placement flash effect
+        // Brief placement highlight
         if (game.lastPlacedPiece) {
             const timeSincePlaced = now - game.lastPlacedTime;
-            const placedFlashDuration = 100; // ms
+            const placedFlashDuration = 110;
             if (timeSincePlaced < placedFlashDuration) {
-                // Glow effect around newly placed piece
                 const opacity = 1 - (timeSincePlaced / placedFlashDuration);
-                this.ctx.shadowColor = `rgba(255, 255, 255, ${opacity * 0.8})`;
-                this.ctx.shadowBlur = 15 * opacity;
-
+                this.ctx.save();
+                this.ctx.globalAlpha = opacity * 0.45;
+                this.ctx.fillStyle = '#fff5d6';
                 const shape = game.lastPlacedPiece.shape;
                 for (let y = 0; y < shape.length; y++) {
                     for (let x = 0; x < shape[y].length; x++) {
@@ -1375,50 +1296,42 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
                             const boardX = game.lastPlacedPiece.x + x;
                             const boardY = game.lastPlacedPiece.y + y;
                             if (boardY >= 0) {
-                                this.drawCell(boardX, boardY, game.lastPlacedPiece.color, this.ctx);
+                                this.ctx.fillRect(boardX * game.CELL_SIZE + 1, boardY * game.CELL_SIZE + 1, game.CELL_SIZE - 2, game.CELL_SIZE - 2);
                             }
                         }
                     }
                 }
-                this.ctx.shadowColor = 'transparent';
-                this.ctx.shadowBlur = 0;
+                this.ctx.restore();
             }
         }
 
-        // Draw ghost piece (preview of where piece will land)
+        // Ghost piece preview
         if (game.currentPiece && this.ghostPieceEnabled) {
             const ghostY = game.getGhostPieceY();
             const shape = game.getCurrentShape();
+            this.ctx.fillStyle = 'rgba(220, 210, 190, 0.22)';
+            this.ctx.strokeStyle = 'rgba(240, 224, 195, 0.45)';
+            this.ctx.lineWidth = 1;
             for (let y = 0; y < shape.length; y++) {
                 for (let x = 0; x < shape[y].length; x++) {
                     if (shape[y][x] === 1) {
                         const boardX = game.currentPiece.x + x;
                         const boardY = ghostY + y;
                         if (boardY >= 0 && boardY < game.BOARD_HEIGHT) {
-                            // Draw ghost with transparent color
                             const px = boardX * game.CELL_SIZE;
                             const py = boardY * game.CELL_SIZE;
-                            this.ctx.fillStyle = 'rgba(200, 200, 200, 0.3)';
-                            this.ctx.fillRect(px + 1, py + 1, game.CELL_SIZE - 2, game.CELL_SIZE - 2);
-                            this.ctx.strokeStyle = 'rgba(200, 200, 200, 0.5)';
-                            this.ctx.lineWidth = 1;
-                            this.ctx.strokeRect(px + 1, py + 1, game.CELL_SIZE - 2, game.CELL_SIZE - 2);
+                            this.ctx.fillRect(px + 2, py + 4, game.CELL_SIZE - 4, game.CELL_SIZE - 8);
+                            this.ctx.strokeRect(px + 2, py + 4, game.CELL_SIZE - 4, game.CELL_SIZE - 8);
                         }
                     }
                 }
             }
         }
 
-        // Draw current piece
+        // Active piece & Chuck the Beaver guide
         if (game.currentPiece) {
             const shape = game.getCurrentShape();
             const renderMap = this.buildPieceRenderMap(shape);
-
-            // Add glow effect if piece is being dropped
-            if (game.isDropping) {
-                this.ctx.shadowColor = 'rgba(255, 255, 100, 0.8)';
-                this.ctx.shadowBlur = 20;
-            }
 
             for (let y = 0; y < shape.length; y++) {
                 for (let x = 0; x < shape[y].length; x++) {
@@ -1432,107 +1345,58 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
                 }
             }
 
-            // Static beaver sprite that rides with the active piece and reads as pushing it downstream.
-            this.drawCurrentPieceGuideBeaver(shape, game.currentPiece.x, game.currentPiece.y);
-
-            // Reset shadow
-            this.ctx.shadowColor = 'transparent';
-            this.ctx.shadowBlur = 0;
+            const isCheering = game.lastClearMessageTime && (now - game.lastClearMessageTime < 750);
+            this.drawCurrentPieceGuideBeaver(shape, game.currentPiece.x, game.currentPiece.y, now, isCheering);
         }
 
-        // Draw 'PAUSED' text overlaid directly on canvas if the game is paused
+        // PAUSED overlay
         if (game.paused && !game.gameOver && this.gameStarted) {
             this.ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
             this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
-            this.ctx.fillStyle = '#b17a48';
-            this.ctx.font = 'bold 36px Arial';
+            this.ctx.fillStyle = '#f0d5a8';
+            this.ctx.font = 'bold 34px Georgia, serif';
             this.ctx.textAlign = 'center';
             this.ctx.textBaseline = 'middle';
-
-            // Text shadow effect for PAUSED
-            this.ctx.shadowColor = 'rgba(177, 122, 72, 0.8)';
-            this.ctx.shadowBlur = 10;
             this.ctx.fillText('PAUSED', this.canvas.width / 2, this.canvas.height / 2);
-
-            this.ctx.shadowColor = 'transparent';
-            this.ctx.shadowBlur = 0;
         }
     }
 
-    drawRiverBackground(flow) {
+    drawRiverAnimation(flow) {
         const bankWidth = 18;
         const midX = this.canvas.width / 2;
 
-        // Deepen the river edges to make the playfield feel like a flowing channel.
-        const edgeFade = this.ctx.createLinearGradient(0, 0, this.canvas.width, 0);
-        edgeFade.addColorStop(0, 'rgba(13, 36, 49, 0.9)');
-        edgeFade.addColorStop(0.12, 'rgba(23, 68, 88, 0.12)');
-        edgeFade.addColorStop(0.5, 'rgba(64, 133, 160, 0.08)');
-        edgeFade.addColorStop(0.88, 'rgba(23, 68, 88, 0.12)');
-        edgeFade.addColorStop(1, 'rgba(13, 36, 49, 0.9)');
-        this.ctx.fillStyle = edgeFade;
-        this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-
-        // Soft current bands that drift across the board.
-        for (let row = 0; row < game.BOARD_HEIGHT; row++) {
-            const y = row * game.CELL_SIZE;
-            const waveOffset = Math.sin((row * 0.55) + (flow * Math.PI * 2)) * 5;
-            const alpha = 0.05 + (row % 3) * 0.015;
-            const streamGradient = this.ctx.createLinearGradient(0, y, this.canvas.width, y);
-            streamGradient.addColorStop(0, `rgba(12, 38, 54, ${alpha})`);
-            streamGradient.addColorStop(0.5, `rgba(95, 172, 198, ${alpha * 1.5})`);
-            streamGradient.addColorStop(1, `rgba(12, 38, 54, ${alpha})`);
-            this.ctx.fillStyle = streamGradient;
-            this.ctx.fillRect(0, y + waveOffset, this.canvas.width, 2);
-        }
-
-        // Floating ripples moving diagonally downstream.
+        // Floating ripples drifting downstream
         this.ctx.save();
-        this.ctx.globalAlpha = 0.35;
+        this.ctx.globalAlpha = 0.28;
         this.ctx.strokeStyle = 'rgba(205, 245, 255, 0.45)';
         this.ctx.lineWidth = 1;
-        for (let i = 0; i < 7; i++) {
-            const y = (i * 92 + (flow * 92)) % (this.canvas.height + 80) - 40;
-            const wobble = Math.sin(flow * Math.PI * 2 + i) * 10;
+        for (let i = 0; i < 6; i++) {
+            const y = (i * 105 + (flow * 105)) % (this.canvas.height + 60) - 30;
+            const wobble = Math.sin(flow * Math.PI * 2 + i) * 8;
             this.ctx.beginPath();
-            this.ctx.moveTo(bankWidth - 2, y);
-            this.ctx.quadraticCurveTo(midX - 28, y + 8 + wobble, this.canvas.width - bankWidth + 2, y + 1);
+            this.ctx.moveTo(bankWidth, y);
+            this.ctx.quadraticCurveTo(midX - 24, y + 7 + wobble, this.canvas.width - bankWidth, y + 1);
             this.ctx.stroke();
         }
-        this.ctx.restore();
 
-        // Riverbank shadows to frame the stream.
-        const leftBank = this.ctx.createLinearGradient(0, 0, bankWidth + 16, 0);
-        leftBank.addColorStop(0, 'rgba(34, 19, 12, 0.55)');
-        leftBank.addColorStop(1, 'rgba(34, 19, 12, 0)');
-        this.ctx.fillStyle = leftBank;
-        this.ctx.fillRect(0, 0, bankWidth + 16, this.canvas.height);
-
-        const rightBank = this.ctx.createLinearGradient(this.canvas.width - bankWidth - 16, 0, this.canvas.width, 0);
-        rightBank.addColorStop(0, 'rgba(34, 19, 12, 0)');
-        rightBank.addColorStop(1, 'rgba(34, 19, 12, 0.55)');
-        this.ctx.fillStyle = rightBank;
-        this.ctx.fillRect(this.canvas.width - bankWidth - 16, 0, bankWidth + 16, this.canvas.height);
-
-        // Occasional reeds at the edges.
-        this.ctx.strokeStyle = 'rgba(95, 133, 72, 0.55)';
+        // Swaying shoreline reeds
+        this.ctx.globalAlpha = 0.6;
+        this.ctx.strokeStyle = '#5f8548';
         this.ctx.lineWidth = 2;
         const reedPositions = [34, 150, 266, 378, 486, 574];
         reedPositions.forEach((baseY, index) => {
-            const sway = Math.sin(flow * Math.PI * 2 + index * 1.8) * 6;
+            const sway = Math.sin(flow * Math.PI * 2 + index * 1.8) * 4;
             this.ctx.beginPath();
             this.ctx.moveTo(10, baseY);
-            this.ctx.lineTo(6 + sway * 0.2, baseY - 20);
-            this.ctx.stroke();
-            this.ctx.beginPath();
+            this.ctx.lineTo(6 + sway * 0.25, baseY - 20);
             this.ctx.moveTo(this.canvas.width - 10, baseY + 6);
-            this.ctx.lineTo(this.canvas.width - 6 - sway * 0.2, baseY - 14);
+            this.ctx.lineTo(this.canvas.width - 6 - sway * 0.25, baseY - 14);
             this.ctx.stroke();
         });
+        this.ctx.restore();
     }
 
-    // Draw line clear message pop-up
     drawClearMessage(message, opacity, scale, moveUp) {
         const centerX = this.canvas.width / 2;
         const centerY = this.canvas.height / 2 - moveUp;
@@ -1543,46 +1407,28 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.ctx.scale(scale, scale);
         this.ctx.translate(-centerX, -centerY);
 
-        // Draw background box
-        const textSize = message.linesCount === 4 ? 32 : 24;
-        this.ctx.font = `bold ${textSize}px Arial`;
+        const textSize = message.linesCount === 4 ? 30 : 22;
+        this.ctx.font = `bold ${textSize}px Georgia, serif`;
         this.ctx.textAlign = 'center';
         this.ctx.textBaseline = 'middle';
 
-        // Shadow effect
-        this.ctx.fillStyle = `rgba(0, 0, 0, 0.5)`;
-        this.ctx.fillRect(centerX - 120, centerY - 35, 240, 70);
+        this.ctx.fillStyle = 'rgba(22, 14, 9, 0.85)';
+        this.ctx.fillRect(centerX - 122, centerY - 36, 244, 72);
 
-        // Border
-        this.ctx.strokeStyle = message.linesCount === 4 ? '#ffff00' : '#b17a48';
-        this.ctx.lineWidth = 3;
-        this.ctx.strokeRect(centerX - 120, centerY - 35, 240, 70);
+        this.ctx.strokeStyle = message.linesCount === 4 ? '#ffd54f' : '#c79b6c';
+        this.ctx.lineWidth = 2.5;
+        this.ctx.strokeRect(centerX - 122, centerY - 36, 244, 72);
 
-        // Text color - special for Stacker!
-        if (message.linesCount === 4) {
-            // Stacker! - yellow with glow
-            this.ctx.fillStyle = '#ffff00';
-            this.ctx.shadowColor = 'rgba(255, 255, 0, 0.8)';
-            this.ctx.shadowBlur = 10;
-        } else {
-            // Regular line clear - use warm wood accent to match theme
-            this.ctx.fillStyle = '#b17a48';
-            this.ctx.shadowColor = 'rgba(177, 122, 72, 0.6)';
-            this.ctx.shadowBlur = 8;
-        }
+        this.ctx.fillStyle = message.linesCount === 4 ? '#ffd54f' : '#f7dfb7';
+        this.ctx.fillText(message.text, centerX, centerY - 11);
 
-        this.ctx.fillText(message.text, centerX, centerY - 10);
-
-        // Earnings display (period wage value) with raw points retained for clarity.
-        this.ctx.font = `bold 16px Arial`;
-        this.ctx.fillStyle = message.linesCount === 4 ? '#ffff00' : '#b17a48';
-        this.ctx.shadowBlur = 5;
+        this.ctx.font = 'bold 14px "Trebuchet MS", sans-serif';
+        this.ctx.fillStyle = message.linesCount === 4 ? '#ffe082' : '#d8b57d';
         this.ctx.fillText(`+ ${this.formatCurrency(message.points)} (${message.points} pts)`, centerX, centerY + 15);
 
         this.ctx.restore();
     }
 
-    // Draw a steamboat carrying shipped logs off-screen.
     drawShipmentAnimation(now) {
         if (!game.lastShipment) return;
 
@@ -1594,179 +1440,211 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         const eased = progress < 0.5
             ? 2 * progress * progress
             : 1 - Math.pow(-2 * progress + 2, 2) / 2;
-        const alpha = 1 - progress * 0.35;
+        const alpha = 1 - progress * 0.3;
         const startX = this.canvas.width + 120;
         const endX = -180;
         const x = startX + (endX - startX) * eased;
-        const y = this.canvas.height - 62 - Math.sin(progress * Math.PI) * 6;
+        const y = this.canvas.height - 62 - Math.sin(progress * Math.PI * 2) * 3;
 
         this.ctx.save();
         this.ctx.globalAlpha = alpha;
-
-        // Water line to anchor the shipment.
-        this.ctx.strokeStyle = 'rgba(120, 190, 255, 0.45)';
-        this.ctx.lineWidth = 3;
-        this.ctx.beginPath();
-        this.ctx.moveTo(0, this.canvas.height - 20);
-        this.ctx.lineTo(this.canvas.width, this.canvas.height - 20);
-        this.ctx.stroke();
-
         this.drawShipmentBoat(x, y, game.lastShipment.linesCount);
-
         this.ctx.restore();
     }
 
-    drawPendingClearRows(now) {
-        if (!game.pendingClear) return;
+    // --- UPGRADED CHUCK THE BEAVER SPRITES ---
 
-        const pending = game.pendingClear;
-        const elapsed = now - pending.startedAt;
-        const duration = pending.duration || 2200;
-        if (elapsed < 0 || elapsed > duration) return;
-
-        const progress = Math.min(1, Math.max(0, elapsed / duration));
-        const towStart = 0.42; // Let steamboat show first, then begin hauling.
-        const pullPhase = progress <= towStart
-            ? 0
-            : (progress - towStart) / (1 - towStart);
-        const easedPull = 1 - Math.pow(1 - pullPhase, 2);
-        const slideX = -easedPull * (this.canvas.width + 110);
-        const alpha = 1 - easedPull * 0.65;
-
-        this.ctx.save();
-        this.ctx.globalAlpha = alpha;
-
-        pending.lines.forEach((rowY) => {
-            // Subtle wake line behind hauled logs.
-            this.ctx.strokeStyle = 'rgba(180, 226, 255, 0.22)';
-            this.ctx.lineWidth = 2;
-            this.ctx.beginPath();
-            this.ctx.moveTo(this.canvas.width, rowY * game.CELL_SIZE + game.CELL_SIZE * 0.55);
-            this.ctx.lineTo(Math.min(this.canvas.width, this.canvas.width + slideX + 12), rowY * game.CELL_SIZE + game.CELL_SIZE * 0.55);
-            this.ctx.stroke();
-
-            for (let x = 0; x < game.BOARD_WIDTH; x++) {
-                if (!game.board[rowY][x]) continue;
-                const px = x * game.CELL_SIZE + slideX;
-                const py = rowY * game.CELL_SIZE;
-                this.drawLogCell(px, py, game.CELL_SIZE, game.board[rowY][x], this.ctx, false, null);
-            }
-        });
-
-        this.ctx.restore();
-    }
-
-    drawCurrentPieceGuideBeaver(shape, pieceX, pieceY) {
+    drawCurrentPieceGuideBeaver(shape, pieceX, pieceY, now = Date.now(), isCheering = false) {
         let minX = Infinity;
         let maxX = -Infinity;
         let minY = Infinity;
-        let maxY = -Infinity;
-        let contactRow = 0;
-        let bestRowCount = -1;
 
         for (let y = 0; y < shape.length; y++) {
-            let rowCount = 0;
             for (let x = 0; x < shape[y].length; x++) {
                 if (shape[y][x] !== 1) continue;
-                rowCount++;
                 if (x < minX) minX = x;
                 if (x > maxX) maxX = x;
                 if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-            }
-
-            if (rowCount > bestRowCount) {
-                bestRowCount = rowCount;
-                contactRow = y;
             }
         }
 
         if (!Number.isFinite(minX) || !Number.isFinite(minY)) return;
 
         const centerX = pieceX + ((minX + maxX + 1) / 2);
-        const contactY = pieceY + contactRow + 0.5;
-        const leftEdgeX = pieceX + minX;
         const topEdgeY = pieceY + minY;
 
-        // Keep the guide beaver above the active timber so the pose reads as pushing downriver.
-        const beaverX = Math.max(20, Math.min(this.canvas.width - 20, (centerX * game.CELL_SIZE) - 2));
-        const beaverY = Math.max(20, (topEdgeY * game.CELL_SIZE) - 26);
+        // Keep Chuck framed nicely above the active piece
+        const beaverX = Math.max(26, Math.min(this.canvas.width - 26, centerX * game.CELL_SIZE));
+        const bobOffset = isCheering ? -Math.abs(Math.sin(now / 90)) * 5 : Math.sin(now / 220) * 1.2;
+        const beaverY = Math.max(28, (topEdgeY * game.CELL_SIZE) - 22 + bobOffset);
 
         this.ctx.save();
         this.ctx.translate(beaverX, beaverY);
-        this.ctx.rotate(0.04);
 
-        // Tail and body.
-        this.ctx.fillStyle = '#4d2f1e';
-        this.ctx.beginPath();
-        this.ctx.ellipse(-12, 12, 12, 7, -0.55, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        this.ctx.fillStyle = '#5a3a24';
-        this.ctx.beginPath();
-        this.ctx.roundRect(-10, -1, 22, 21, 8);
-        this.ctx.fill();
-
-        // Head and muzzle.
-        this.ctx.fillStyle = '#8a5a38';
-        this.ctx.beginPath();
-        this.ctx.arc(2, -8, 9, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        this.ctx.fillStyle = '#c89a69';
-        this.ctx.beginPath();
-        this.ctx.ellipse(5, -6, 6.5, 4.5, 0, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        // Eyes and nose.
-        this.ctx.fillStyle = '#1f120c';
-        this.ctx.beginPath();
-        this.ctx.arc(0, -9, 1.1, 0, Math.PI * 2);
-        this.ctx.arc(5, -9, 1.1, 0, Math.PI * 2);
-        this.ctx.fill();
-        this.ctx.beginPath();
-        this.ctx.arc(5, -5, 1.5, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        // Push paws angled downward so the beaver reads as actively pressing the piece down.
-        this.ctx.strokeStyle = '#5a3a24';
-        this.ctx.lineWidth = 3.2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(-2, 7);
-        this.ctx.lineTo(2, 19);
-        this.ctx.stroke();
-
-        this.ctx.strokeStyle = '#3e2a1d';
-        this.ctx.lineWidth = 2.3;
-        this.ctx.beginPath();
-        this.ctx.moveTo(5, 7);
-        this.ctx.lineTo(8, 20);
-        this.ctx.stroke();
-
-        // Paw pads at contact point.
-        this.ctx.fillStyle = 'rgba(232, 206, 162, 0.62)';
-        this.ctx.beginPath();
-        this.ctx.ellipse(2, 21, 3.2, 2.1, 0, 0, Math.PI * 2);
-        this.ctx.ellipse(8, 22, 3.1, 2, 0, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        // Optional mouth contact point.
-        this.ctx.fillStyle = 'rgba(232, 206, 162, 0.45)';
-        this.ctx.beginPath();
-        this.ctx.ellipse(5.3, -4.8, 2.2, 1.2, 0, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        // Small pressure marks on the top face to sell a downward pushing gesture.
-        const pressureX = (centerX * game.CELL_SIZE) - beaverX;
-        const pressureY = (topEdgeY * game.CELL_SIZE) - beaverY;
-        this.ctx.strokeStyle = 'rgba(255, 236, 190, 0.28)';
+        // 1. Iconic Flat Cross-Hatched Paddle Tail (extending left)
+        this.ctx.save();
+        this.ctx.translate(-14, 9);
+        this.ctx.rotate(-0.35);
+        this.ctx.fillStyle = '#3b2418';
+        this.ctx.strokeStyle = '#1f120b';
         this.ctx.lineWidth = 1.4;
         this.ctx.beginPath();
-        this.ctx.moveTo(pressureX - 7, pressureY + 1);
-        this.ctx.lineTo(pressureX - 4, pressureY + 7);
-        this.ctx.moveTo(pressureX + 1, pressureY + 1);
-        this.ctx.lineTo(pressureX + 3, pressureY + 8);
+        this.ctx.ellipse(0, 0, 12, 6.5, 0, 0, Math.PI * 2);
+        this.ctx.fill();
         this.ctx.stroke();
+
+        // Cross-hatch lines on tail
+        this.ctx.strokeStyle = 'rgba(130, 88, 60, 0.55)';
+        this.ctx.lineWidth = 0.8;
+        this.ctx.beginPath();
+        this.ctx.moveTo(-7, -3); this.ctx.lineTo(3, 4);
+        this.ctx.moveTo(-2, -5); this.ctx.lineTo(8, 2);
+        this.ctx.moveTo(-7, 3); this.ctx.lineTo(3, -4);
+        this.ctx.moveTo(-2, 5); this.ctx.lineTo(8, -2);
+        this.ctx.stroke();
+        this.ctx.restore();
+
+        // 2. Plump Beaver Body
+        this.ctx.fillStyle = '#6e4226';
+        this.ctx.strokeStyle = '#24140b';
+        this.ctx.lineWidth = 1.4;
+        this.ctx.beginPath();
+        this.ctx.ellipse(0, 7, 11.5, 11, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.stroke();
+
+        // Warm Cream Belly Patch
+        this.ctx.fillStyle = '#d8b48a';
+        this.ctx.beginPath();
+        this.ctx.ellipse(1.5, 8.5, 7, 7.5, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+
+        // Red Lumberjack Bandana around neck
+        this.ctx.fillStyle = '#b93829';
+        this.ctx.strokeStyle = '#4a140e';
+        this.ctx.lineWidth = 1;
+        this.ctx.beginPath();
+        this.ctx.roundRect(-8, -2.5, 17, 4.5, 2);
+        this.ctx.fill();
+        this.ctx.stroke();
+        // Bandana knot
+        this.ctx.beginPath();
+        this.ctx.moveTo(-7, 1);
+        this.ctx.lineTo(-12, 5);
+        this.ctx.lineTo(-9, 7);
+        this.ctx.closePath();
+        this.ctx.fill();
+
+        // 3. Rounded Ears
+        this.ctx.fillStyle = '#5c351e';
+        this.ctx.strokeStyle = '#24140b';
+        this.ctx.lineWidth = 1.2;
+        this.ctx.beginPath();
+        this.ctx.arc(-7.5, -14.5, 3.6, 0, Math.PI * 2);
+        this.ctx.arc(8.5, -14.5, 3.6, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.stroke();
+
+        // Inner ear highlights
+        this.ctx.fillStyle = '#c49368';
+        this.ctx.beginPath();
+        this.ctx.arc(-7.5, -14.5, 1.8, 0, Math.PI * 2);
+        this.ctx.arc(8.5, -14.5, 1.8, 0, Math.PI * 2);
+        this.ctx.fill();
+
+        // 4. Beaver Head
+        this.ctx.fillStyle = '#7d4c2d';
+        this.ctx.strokeStyle = '#24140b';
+        this.ctx.lineWidth = 1.4;
+        this.ctx.beginPath();
+        this.ctx.ellipse(0.5, -9, 10.5, 8.8, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.stroke();
+
+        // 5. Buckteeth (drawn before muzzle cheeks so they tuck neatly under the lip)
+        this.ctx.fillStyle = '#fffdf7';
+        this.ctx.strokeStyle = '#2b1a10';
+        this.ctx.lineWidth = 0.9;
+        this.ctx.fillRect(-2.6, -4.2, 2.9, 4.3);
+        this.ctx.strokeRect(-2.6, -4.2, 2.9, 4.3);
+        this.ctx.fillRect(0.5, -4.2, 2.9, 4.3);
+        this.ctx.strokeRect(0.5, -4.2, 2.9, 4.3);
+
+        // 6. Chubby Muzzle Cheeks
+        this.ctx.fillStyle = '#deb78c';
+        this.ctx.strokeStyle = '#3d2415';
+        this.ctx.lineWidth = 0.9;
+        this.ctx.beginPath();
+        this.ctx.ellipse(-2.6, -6.2, 4.4, 3.1, -0.1, 0, Math.PI * 2);
+        this.ctx.ellipse(3.6, -6.2, 4.4, 3.1, 0.1, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.stroke();
+
+        // Shiny Dark Beaver Nose
+        this.ctx.fillStyle = '#1f120b';
+        this.ctx.beginPath();
+        this.ctx.ellipse(0.5, -8.3, 3.1, 2.1, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+        this.ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        this.ctx.beginPath();
+        this.ctx.ellipse(-0.4, -8.9, 1.1, 0.6, 0, 0, Math.PI * 2);
+        this.ctx.fill();
+
+        // Whiskers
+        this.ctx.strokeStyle = 'rgba(42, 25, 16, 0.65)';
+        this.ctx.lineWidth = 0.8;
+        this.ctx.beginPath();
+        this.ctx.moveTo(-6, -6.5); this.ctx.lineTo(-13, -7.8);
+        this.ctx.moveTo(-6, -5.2); this.ctx.lineTo(-13, -4.5);
+        this.ctx.moveTo(7, -6.5); this.ctx.lineTo(14, -7.8);
+        this.ctx.moveTo(7, -5.2); this.ctx.lineTo(14, -4.5);
+        this.ctx.stroke();
+
+        // 7. Expressive Eyes
+        if (isCheering) {
+            // Happy arched eyes on line clear
+            this.ctx.strokeStyle = '#1f120b';
+            this.ctx.lineWidth = 1.6;
+            this.ctx.beginPath();
+            this.ctx.arc(-3.5, -10.5, 2.3, Math.PI, 0);
+            this.ctx.stroke();
+            this.ctx.beginPath();
+            this.ctx.arc(4.5, -10.5, 2.3, Math.PI, 0);
+            this.ctx.stroke();
+        } else {
+            this.ctx.fillStyle = '#1a0f09';
+            this.ctx.beginPath();
+            this.ctx.arc(-3.5, -11.2, 2.1, 0, Math.PI * 2);
+            this.ctx.arc(4.5, -11.2, 2.1, 0, Math.PI * 2);
+            this.ctx.fill();
+
+            // Crisp eye catchlights
+            this.ctx.fillStyle = '#ffffff';
+            this.ctx.beginPath();
+            this.ctx.arc(-4.1, -11.9, 0.8, 0, Math.PI * 2);
+            this.ctx.arc(3.9, -11.9, 0.8, 0, Math.PI * 2);
+            this.ctx.fill();
+        }
+
+        // 8. Paws (Raised in celebration on clear, or bracing/pushing on top of the log)
+        this.ctx.fillStyle = '#5c351e';
+        this.ctx.strokeStyle = '#24140b';
+        this.ctx.lineWidth = 1.2;
+        if (isCheering) {
+            // Cheering arms raised
+            this.ctx.beginPath();
+            this.ctx.ellipse(-11.5, -3, 3.2, 5.2, -0.55, 0, Math.PI * 2);
+            this.ctx.ellipse(12.5, -3, 3.2, 5.2, 0.55, 0, Math.PI * 2);
+            this.ctx.fill();
+            this.ctx.stroke();
+        } else {
+            // Paws resting/pushing on top of the timber piece
+            this.ctx.beginPath();
+            this.ctx.ellipse(-5.5, 16.5, 4.2, 2.8, 0.15, 0, Math.PI * 2);
+            this.ctx.ellipse(6.5, 16.5, 4.2, 2.8, -0.15, 0, Math.PI * 2);
+            this.ctx.fill();
+            this.ctx.stroke();
+        }
 
         this.ctx.restore();
     }
@@ -1791,70 +1669,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             this.ctx.beginPath();
             this.ctx.roundRect(logX + 2, baseY + 2, logWidth - 4, logHeight - 4, 5);
             this.ctx.stroke();
-
-            this.ctx.strokeStyle = 'rgba(37, 23, 14, 0.45)';
-            this.ctx.beginPath();
-            this.ctx.moveTo(logX + 6, baseY + 3);
-            this.ctx.lineTo(logX + 6, baseY + logHeight - 3);
-            this.ctx.stroke();
-
-            this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-            this.ctx.beginPath();
-            this.ctx.moveTo(logX + 10, baseY + 2);
-            this.ctx.lineTo(logX + 22, baseY + 2);
-            this.ctx.stroke();
         }
-    }
-
-    drawShipmentWagon(x, y, count) {
-        const cartX = x + 45;
-        const cartY = y;
-
-        // Wheels
-        this.ctx.fillStyle = '#2b1b12';
-        this.ctx.beginPath();
-        this.ctx.arc(cartX - 18, cartY + 30, 12, 0, Math.PI * 2);
-        this.ctx.arc(cartX + 28, cartY + 30, 12, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        this.ctx.strokeStyle = '#d9b47e';
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.arc(cartX - 18, cartY + 30, 5, 0, Math.PI * 2);
-        this.ctx.arc(cartX + 28, cartY + 30, 5, 0, Math.PI * 2);
-        this.ctx.stroke();
-
-        // Wagon bed
-        this.ctx.fillStyle = '#6a4526';
-        this.ctx.fillRect(cartX - 45, cartY + 10, 80, 16);
-        this.ctx.fillStyle = '#8a5a33';
-        this.ctx.fillRect(cartX - 40, cartY + 6, 70, 6);
-
-        // Harness rail
-        this.ctx.strokeStyle = '#c79b6c';
-        this.ctx.lineWidth = 3;
-        this.ctx.beginPath();
-        this.ctx.moveTo(cartX - 60, cartY + 16);
-        this.ctx.lineTo(cartX - 42, cartY + 16);
-        this.ctx.stroke();
-
-        // Wagon canopy and rails.
-        this.ctx.fillStyle = 'rgba(226, 196, 145, 0.65)';
-        this.ctx.fillRect(cartX - 32, cartY - 6, 48, 6);
-        this.ctx.strokeStyle = 'rgba(226, 196, 145, 0.5)';
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(cartX - 28, cartY - 6);
-        this.ctx.lineTo(cartX - 28, cartY + 10);
-        this.ctx.lineTo(cartX + 12, cartY + 10);
-        this.ctx.lineTo(cartX + 12, cartY - 6);
-        this.ctx.stroke();
-
-        // Beaver driver at the front of the wagon.
-        this.drawShipmentBeaver(cartX - 68, cartY - 4, 1.15);
-
-        // Cargo logs
-        this.drawShipmentLogs(cartX - 2, cartY - 2, count);
     }
 
     drawShipmentBoat(x, y, count) {
@@ -1889,7 +1704,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.ctx.closePath();
         this.ctx.fill();
 
-        // Cabin roof and pilot house for a period river steamer silhouette.
+        // Cabin & pilot house
         this.ctx.fillStyle = '#d8c3a0';
         this.ctx.beginPath();
         this.ctx.roundRect(boatX - 30, boatY - 8, 42, 14, 3);
@@ -1904,32 +1719,25 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.ctx.fillRect(boatX - 17, boatY - 14, 4, 4);
         this.ctx.fillRect(boatX - 10, boatY - 14, 4, 4);
 
-        // Smokestack + smoke plumes for steam era feel.
+        // Smokestack & steam plumes
         this.ctx.fillStyle = '#5f3f2a';
         this.ctx.beginPath();
         this.ctx.roundRect(boatX + 6, boatY - 18, 10, 20, 2);
         this.ctx.fill();
 
-        this.ctx.fillStyle = 'rgba(222, 222, 222, 0.7)';
+        this.ctx.fillStyle = 'rgba(235, 235, 235, 0.72)';
         this.ctx.beginPath();
         this.ctx.arc(boatX + 12, boatY - 24, 4, 0, Math.PI * 2);
         this.ctx.arc(boatX + 18, boatY - 30, 3.2, 0, Math.PI * 2);
         this.ctx.arc(boatX + 24, boatY - 34, 2.8, 0, Math.PI * 2);
         this.ctx.fill();
 
-        this.ctx.strokeStyle = 'rgba(18, 93, 145, 0.3)';
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(boatX - 86, boatY + 37);
-        this.ctx.lineTo(boatX + 70, boatY + 37);
-        this.ctx.stroke();
+        // Beaver captain and crew
+        this.drawShipmentBeaver(boatX - 22, boatY - 6, 1.15);
+        this.drawShipmentBeaver(boatX + 42, boatY + 2, 1.0);
+        this.drawShipmentBeaver(boatX + 58, boatY + 6, 0.9);
 
-        // Beaver crew: one captain and two pushers at the stern helping drive leftward.
-        this.drawShipmentBeaver(boatX - 22, boatY - 6, 1.2);
-        this.drawShipmentBeaver(boatX + 42, boatY + 2, 1.02);
-        this.drawShipmentBeaver(boatX + 58, boatY + 6, 0.92);
-
-        // Push poles to make the assisting beavers read as pushing the craft along.
+        // Push poles
         this.ctx.strokeStyle = '#3f2a1d';
         this.ctx.lineWidth = 2.2;
         this.ctx.beginPath();
@@ -1947,90 +1755,82 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         this.ctx.save();
         this.ctx.translate(x, y);
         this.ctx.scale(scale, scale);
-        this.ctx.translate(-x, -y);
 
-        // Tail behind the body.
-        this.ctx.fillStyle = '#4d2f1e';
+        // Cross-hatched tail
+        this.ctx.save();
+        this.ctx.translate(10, 20);
+        this.ctx.rotate(0.45);
+        this.ctx.fillStyle = '#3b2418';
         this.ctx.beginPath();
-        this.ctx.ellipse(x - 10, y + 20, 12, 7, -0.5, 0, Math.PI * 2);
+        this.ctx.ellipse(0, 0, 11, 6, 0, 0, Math.PI * 2);
         this.ctx.fill();
+        this.ctx.strokeStyle = 'rgba(130, 88, 60, 0.5)';
+        this.ctx.lineWidth = 0.7;
+        this.ctx.beginPath();
+        this.ctx.moveTo(-6, -3); this.ctx.lineTo(4, 3);
+        this.ctx.moveTo(-6, 3); this.ctx.lineTo(4, -3);
+        this.ctx.stroke();
+        this.ctx.restore();
 
-        // Suit jacket / body.
+        // Coat & shirt front
         this.ctx.fillStyle = '#5a3a24';
         this.ctx.beginPath();
-        this.ctx.roundRect(x - 8, y + 10, 18, 24, 7);
+        this.ctx.roundRect(-8, 10, 18, 22, 7);
         this.ctx.fill();
 
-        // White shirt front.
         this.ctx.fillStyle = '#eadcc6';
         this.ctx.beginPath();
-        this.ctx.roundRect(x - 2, y + 16, 6, 10, 2);
+        this.ctx.roundRect(-5, 15, 6, 10, 2);
         this.ctx.fill();
 
-        // Head.
+        // Ears
+        this.ctx.fillStyle = '#6e4226';
+        this.ctx.beginPath();
+        this.ctx.arc(-6, -1, 3, 0, Math.PI * 2);
+        this.ctx.arc(6, -1, 3, 0, Math.PI * 2);
+        this.ctx.fill();
+
+        // Head
         this.ctx.fillStyle = '#8a5a38';
         this.ctx.beginPath();
-        this.ctx.arc(x, y + 6, 11, 0, Math.PI * 2);
+        this.ctx.arc(0, 6, 10.5, 0, Math.PI * 2);
         this.ctx.fill();
 
-        // Muzzle.
-        this.ctx.fillStyle = '#c89a69';
+        // Buckteeth facing left (direction of boat travel)
+        this.ctx.fillStyle = '#fffdf7';
+        this.ctx.fillRect(-5.5, 11.5, 2.3, 3.2);
+        this.ctx.fillRect(-3.0, 11.5, 2.3, 3.2);
+
+        // Muzzle & nose
+        this.ctx.fillStyle = '#deb78c';
         this.ctx.beginPath();
-        this.ctx.ellipse(x + 1, y + 9, 7, 5, 0, 0, Math.PI * 2);
+        this.ctx.ellipse(-3, 9, 6.2, 4.2, 0, 0, Math.PI * 2);
         this.ctx.fill();
 
-        // Ears.
-        this.ctx.fillStyle = '#7b4d30';
-        this.ctx.beginPath();
-        this.ctx.arc(x - 7, y - 2, 3, 0, Math.PI * 2);
-        this.ctx.arc(x + 7, y - 2, 3, 0, Math.PI * 2);
-        this.ctx.fill();
-
-        // Eyes and nose.
         this.ctx.fillStyle = '#1f120c';
         this.ctx.beginPath();
-        this.ctx.arc(x - 3, y + 5, 1.2, 0, Math.PI * 2);
-        this.ctx.arc(x + 4, y + 5, 1.2, 0, Math.PI * 2);
-        this.ctx.fill();
-        this.ctx.beginPath();
-        this.ctx.arc(x + 1, y + 10, 1.8, 0, Math.PI * 2);
+        this.ctx.arc(-5.5, 8.2, 1.8, 0, Math.PI * 2);
         this.ctx.fill();
 
-        // Arms on the tiller.
-        this.ctx.strokeStyle = '#5a3a24';
-        this.ctx.lineWidth = 3;
+        // Eyes
+        this.ctx.fillStyle = '#1f120c';
         this.ctx.beginPath();
-        this.ctx.moveTo(x - 1, y + 18);
-        this.ctx.lineTo(x + 10, y + 22);
-        this.ctx.stroke();
-
-        this.ctx.strokeStyle = '#3e2a1d';
-        this.ctx.lineWidth = 2;
-        this.ctx.beginPath();
-        this.ctx.moveTo(x + 10, y + 22);
-        this.ctx.lineTo(x + 18, y + 18);
-        this.ctx.stroke();
-
-        // Little cap so the beaver reads as a ship captain.
-        this.ctx.fillStyle = '#2f2018';
-        this.ctx.beginPath();
-        this.ctx.roundRect(x - 6, y - 8, 12, 5, 2);
+        this.ctx.arc(-5.5, 4.5, 1.3, 0, Math.PI * 2);
+        this.ctx.arc(0.5, 4.5, 1.3, 0, Math.PI * 2);
         this.ctx.fill();
 
-        // Reins / tiller so the beaver reads as the driver.
-        this.ctx.strokeStyle = 'rgba(53, 34, 22, 0.85)';
-        this.ctx.lineWidth = 1.8;
+        // Captain's flat cap
+        this.ctx.fillStyle = '#241711';
         this.ctx.beginPath();
-        this.ctx.moveTo(x + 10, y + 20);
-        this.ctx.lineTo(x + 28, y + 18);
-        this.ctx.stroke();
+        this.ctx.roundRect(-7, -7, 13, 4.5, 2);
+        this.ctx.fill();
+        this.ctx.fillRect(-10, -3.5, 8, 1.8);
 
         this.ctx.restore();
     }
 
     // Render next piece preview
     renderNextPiece() {
-        // Clear canvas
         const previewGradient = this.nextPieceCtx.createLinearGradient(0, 0, 0, this.nextPieceCanvas.height);
         previewGradient.addColorStop(0, '#102532');
         previewGradient.addColorStop(1, '#06131c');
@@ -2043,7 +1843,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         const cellSize = 25;
         const renderMap = this.buildPieceRenderMap(shape);
 
-        // Center the preview
         const offsetX = (this.nextPieceCanvas.width - shape[0].length * cellSize) / 2;
         const offsetY = (this.nextPieceCanvas.height - shape.length * cellSize) / 2;
 
@@ -2144,16 +1943,20 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         };
     }
 
-    // Draw individual cell
     drawCell(x, y, color, ctx, renderInfo = null) {
         const px = x * game.CELL_SIZE;
         const py = y * game.CELL_SIZE;
         const size = game.CELL_SIZE;
-
         this.drawLogCell(px, py, size, color, ctx, false, renderInfo);
     }
 
     drawLogCell(px, py, size, color, ctx, isPreview, renderInfo = null) {
+        const sprite = this.getCachedLogSprite(size, color, isPreview, renderInfo);
+        // Offset by -2 to account for sprite padding
+        ctx.drawImage(sprite, px - 2, py - 2);
+    }
+
+    renderLogToContext(px, py, size, color, ctx, isPreview, renderInfo = null) {
         const inset = isPreview ? 2 : 1;
         const width = size - inset * 2;
         const height = size - inset * 2;
@@ -2176,7 +1979,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
 
         ctx.save();
 
-        // Main log body.
+        // Main log body
         const logGradient = ctx.createLinearGradient(left, top, left, top + height);
         logGradient.addColorStop(0, barkLight);
         logGradient.addColorStop(0.18, woodTone);
@@ -2188,7 +1991,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         ctx.roundRect(left, top + 4, width, height - 8, 9);
         ctx.fill();
 
-        // Bridge tiny cell gaps so connected tetromino cells read as one piece.
+        // Bridge cell gaps for connected tetromino segments
         if (hasLeftNeighbor) {
             ctx.fillStyle = woodTone;
             ctx.fillRect(left - inset - 1, top + 6, inset + 2, height - 12);
@@ -2206,7 +2009,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             ctx.fillRect(left + 6, top + height - 1, width - 12, inset + 2);
         }
 
-        // Bark bands at the ends.
+        // Bark bands at the ends
         const barkWidth = Math.max(5, Math.round(width * 0.14));
         if (drawLeftEnd) {
             ctx.fillStyle = barkDark;
@@ -2233,7 +2036,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             ctx.fill();
         }
 
-        // End grain rings so each segment reads as cut timber.
+        // End grain rings
         const ringRadiusX = Math.max(2.2, barkWidth - 1.8);
         const ringRadiusY = Math.max(2.8, (height - 10) * 0.34);
         const ringCenterY = top + height / 2;
@@ -2265,7 +2068,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             ctx.stroke();
         }
 
-        // Midline shadow and grain.
+        // Midline shadow and wood grain
         ctx.strokeStyle = 'rgba(32, 18, 11, 0.35)';
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -2284,24 +2087,7 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
             ctx.stroke();
         }
 
-        // Keep surface details flat; avoid circular knots that read as raised bumps.
-
-        ctx.strokeStyle = 'rgba(255, 240, 214, 0.16)';
-        ctx.lineWidth = 1;
-        if (drawLeftEnd) {
-            ctx.beginPath();
-            ctx.moveTo(left + barkWidth + 2, top + 6);
-            ctx.lineTo(left + barkWidth + 2, top + height - 6);
-            ctx.stroke();
-        }
-        if (drawRightEnd) {
-            ctx.beginPath();
-            ctx.moveTo(left + width - barkWidth - 2, top + 6);
-            ctx.lineTo(left + width - barkWidth - 2, top + height - 6);
-            ctx.stroke();
-        }
-
-        // Highlight along the top to show a rounded timber surface.
+        // Top highlight
         ctx.fillStyle = 'rgba(255, 243, 204, 0.2)';
         ctx.beginPath();
         ctx.roundRect(left + barkWidth + 3, top + 6, width - (barkWidth * 2) - 6, 3, 2);
@@ -2322,45 +2108,45 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
         return `rgb(${r}, ${g}, ${b})`;
     }
 
-    // Update UI displays
+    // Update UI displays only when values change
     updateUI() {
-        this.scoreDisplay.textContent = this.formatCurrency(game.score);
-        this.levelDisplay.textContent = game.level;
-        if (this.linesLeftDisplay) {
-            this.linesLeftDisplay.textContent = Math.max(0, game.linesToNextLevel - game.currentLevelLines);
+        if (game.score !== this.lastRenderedScore) {
+            this.lastRenderedScore = game.score;
+            this.scoreDisplay.textContent = this.formatCurrency(game.score);
         }
 
-        // Adjust music tempo with difficulty
-        musicManager.setDifficulty(game.level);
+        if (game.level !== this.lastRenderedLevel) {
+            this.lastRenderedLevel = game.level;
+            this.levelDisplay.textContent = game.level;
+            musicManager.setDifficulty(game.level);
+        }
+
+        if (this.linesLeftDisplay) {
+            const linesLeft = Math.max(0, game.linesToNextLevel - game.currentLevelLines);
+            if (linesLeft !== this.lastRenderedLinesLeft) {
+                this.lastRenderedLinesLeft = linesLeft;
+                this.linesLeftDisplay.textContent = linesLeft;
+            }
+        }
     }
 
     // Start game loop
     startGameLoop() {
-        let lastTime = 0;
-
         const gameLoop = (currentTime) => {
-            const deltaTime = currentTime - lastTime;
-            lastTime = currentTime;
-
-            // Only update game if it's started and not paused
             if (this.gameStarted && !game.paused && !game.gameOver) {
-                // Update game state
                 game.update(currentTime);
             }
 
-            // Check for game win (priority over game-over modal)
             if (game.gameWon && !this.gameWonShown) {
                 this.gameWonShown = true;
                 this.showGameWon();
             }
 
-            // Check for game over
             if (game.gameOver && !game.gameWon && !this.gameOverShown) {
                 this.gameOverShown = true;
                 this.showGameOver();
             }
 
-            // Render everything
             this.renderBoard();
             this.renderNextPiece();
             this.updateUI();
@@ -2372,7 +2158,6 @@ Chuck and Wilks, now the grey-furred elders of the valley, watched the progress 
     }
 }
 
-// Initialize UI when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
     window.gameUI = new GameUI();
 });
