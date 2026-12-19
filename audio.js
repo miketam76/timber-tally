@@ -2,101 +2,99 @@
 
 class AudioManager {
     constructor() {
-        this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        this.audioContext = new AudioCtx();
         this.isMuted = false;
     }
 
-    // UPDATED: A "Pluck/Mechanical" sound instead of a "Sine" beep
-    playEffect(frequency, duration, type = 'triangle', volume = 0.2) {
+    ensureAudioContext() {
+        if (this.audioContext.state === 'suspended') {
+            this.audioContext.resume();
+        }
+    }
+
+    playEffect(frequency, durationMs, type = 'triangle', volume = 0.2, delaySec = 0, endFrequency = null) {
         if (this.isMuted) return;
 
         try {
+            this.ensureAudioContext();
+            const start = this.audioContext.currentTime + delaySec;
+            const end = start + durationMs / 1000;
+
             const osc = this.audioContext.createOscillator();
             const gain = this.audioContext.createGain();
 
-            osc.type = type; // Triangle is "thumpier" and more organic than Sine
-            osc.frequency.setValueAtTime(frequency, this.audioContext.currentTime);
+            osc.type = type;
+            osc.frequency.setValueAtTime(frequency, start);
+            if (endFrequency !== null) {
+                osc.frequency.exponentialRampToValueAtTime(endFrequency, end);
+            }
 
-            const now = this.audioContext.currentTime;
-            gain.gain.setValueAtTime(0, now);
-            gain.gain.linearRampToValueAtTime(volume, now + 0.01);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + duration / 1000);
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.linearRampToValueAtTime(volume, start + 0.008);
+            gain.gain.exponentialRampToValueAtTime(0.0001, end);
 
             osc.connect(gain);
             gain.connect(this.audioContext.destination);
 
-            osc.start(now);
-            osc.stop(now + duration / 1000);
+            osc.onended = () => {
+                try {
+                    osc.disconnect();
+                    gain.disconnect();
+                } catch (e) { }
+            };
+
+            osc.start(start);
+            osc.stop(end + 0.01);
         } catch (e) { }
     }
 
-    // Movement: Sounds like a wooden gear click
+    // Movement: Crisp wooden gear click
     playSoundMove() {
-        this.playEffect(150, 40, 'square', 0.05);
+        this.playEffect(180, 35, 'triangle', 0.07);
     }
 
-    // Rotation: A slightly higher mechanical click
+    // Rotation: Slightly higher wooden click
     playSoundRotate() {
-        this.playEffect(300, 40, 'square', 0.05);
+        this.playEffect(320, 40, 'triangle', 0.08);
     }
 
-    // Lock: The heavy "thud" of a log hitting the pile
+    // Lock: Heavy timber thud
     playSoundLock() {
-        this.playEffect(100, 150, 'triangle', 0.3);
+        this.playEffect(135, 130, 'triangle', 0.28, 0, 68);
     }
 
-    // Line Clear: The "Shimmer" of a saw blade
+    // Line Clear: Crosscut saw shimmer
     playSoundLineClear() {
-        this.playEffect(800, 200, 'sawtooth', 0.15);
-        setTimeout(() => this.playEffect(1200, 150, 'sawtooth', 0.1), 50);
+        this.playEffect(660, 160, 'triangle', 0.16, 0, 880);
+        this.playEffect(990, 150, 'sine', 0.12, 0.05);
     }
 
-    // Stacker (4 lines): The "Timber!" moment
+    // Stacker (4 lines): Celebratory steam whistle & chord
     playSoundStacker() {
-        // Ascending slide like a celebratory whistle
-        let f = 400;
-        for (let i = 0; i < 4; i++) {
-            setTimeout(() => this.playEffect(f + (i * 200), 150, 'sawtooth', 0.2), i * 100);
-        }
+        const notes = [440, 554.37, 659.25, 880];
+        notes.forEach((freq, i) => {
+            this.playEffect(freq, 170, 'triangle', 0.18, i * 0.075);
+        });
     }
 
     // Game Over: Steam whistle powering down
     playSoundGameOver() {
-        if (this.isMuted) return;
-
-        try {
-            const now = this.audioContext.currentTime;
-            const osc = this.audioContext.createOscillator();
-            const gain = this.audioContext.createGain();
-
-            osc.type = 'sawtooth';
-            osc.frequency.setValueAtTime(400, now);
-            // Frequency slides down (the "power down" effect)
-            osc.frequency.exponentialRampToValueAtTime(100, now + 1.0);
-
-            gain.gain.setValueAtTime(0.2, now);
-            gain.gain.linearRampToValueAtTime(0, now + 1.0);
-
-            osc.connect(gain);
-            gain.connect(this.audioContext.destination);
-            osc.start();
-            osc.stop(now + 1.0);
-        } catch (e) { }
+        this.playEffect(420, 950, 'sawtooth', 0.14, 0, 95);
     }
 
-    // Intro contract handshake: two short wooden/chime taps.
+    // Intro contract handshake
     playSoundHandshake() {
-        this.playEffect(360, 70, 'triangle', 0.1);
-        setTimeout(() => this.playEffect(520, 85, 'triangle', 0.1), 65);
+        this.playEffect(360, 70, 'triangle', 0.12, 0);
+        this.playEffect(520, 95, 'triangle', 0.12, 0.065);
     }
 
-    // Shipment departure cue with stronger tone for larger clears.
+    // Steamboat departure whistle
     playSoundShipment(linesCount = 1) {
-        const baseFrequency = linesCount >= 3 ? 220 : 280;
-        const baseVolume = linesCount >= 3 ? 0.16 : 0.12;
-        this.playEffect(baseFrequency, 90, 'sawtooth', baseVolume);
-        setTimeout(() => this.playEffect(baseFrequency + 140, 95, 'triangle', baseVolume * 0.9), 85);
-        setTimeout(() => this.playEffect(baseFrequency + 260, 120, 'triangle', baseVolume * 0.85), 175);
+        const baseFreq = linesCount >= 3 ? 240 : 290;
+        const vol = linesCount >= 3 ? 0.14 : 0.11;
+        this.playEffect(baseFreq, 110, 'triangle', vol, 0);
+        this.playEffect(baseFreq * 1.25, 130, 'triangle', vol * 0.9, 0.09);
     }
 
     toggleMute() {
