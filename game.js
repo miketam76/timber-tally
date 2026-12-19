@@ -1,4 +1,4 @@
-// Game.js - Core game logic for Stacker
+// Game.js - Core game logic for Timber Tally
 
 class Game {
     constructor() {
@@ -19,7 +19,7 @@ class Game {
         this.linesToNextLevel = 10;
         this.gameOver = false;
         this.gameWon = false;
-        this.paused = false;
+        this.paused = true; // Start paused until player clicks "Start Shift"
         this.isContractReview = false;
         this.pendingVictory = false;
         this.onContractSummaryStart = null;
@@ -31,23 +31,20 @@ class Game {
         this.dropInterval = 800; // ms between automatic drops
         this.lastDropTime = 0;
         this.gameLoopId = null;
-        this.softDropActive = false; // Track if soft drop is active
+        this.softDropActive = false;
 
-        // Visual effects
-        this.lastPlacedPiece = null; // Track last placed piece for flash effect
+        // Visual effects (non-blocking)
+        this.lastPlacedPiece = null;
         this.lastPlacedTime = 0;
         this.lastClearedLines = [];
         this.lastClearedTime = 0;
         this.lastShipment = null;
-        this.pendingClear = null;
-        this.isDropping = false; // For drop animation
-        this.lastClearMessage = null; // Track line clear message
+        this.pendingClear = null; // Kept null so UI checks stay safe and non-blocking
+        this.isDropping = false;
+        this.lastClearMessage = null;
         this.lastClearMessageTime = 0;
 
-        // Start paused until player clicks "Start Game"
-        this.paused = true;
-
-        // Tetromino definitions (with colors and rotation states)
+        // Tetromino definitions (with wood tones and rotation states)
         this.tetrominoes = {
             I: {
                 color: '#9a6a43',
@@ -114,10 +111,7 @@ class Game {
     initializeBoard() {
         this.board = [];
         for (let y = 0; y < this.BOARD_HEIGHT; y++) {
-            this.board[y] = [];
-            for (let x = 0; x < this.BOARD_WIDTH; x++) {
-                this.board[y][x] = null;
-            }
+            this.board[y] = new Array(this.BOARD_WIDTH).fill(null);
         }
     }
 
@@ -157,8 +151,7 @@ class Game {
 
     // Get current shape of piece based on rotation
     getCurrentShape() {
-        const shape = this.currentPiece.shapes[this.currentPiece.rotation % this.currentPiece.shapes.length];
-        return shape;
+        return this.currentPiece.shapes[this.currentPiece.rotation % this.currentPiece.shapes.length];
     }
 
     // Check collision between piece and board
@@ -189,7 +182,7 @@ class Game {
 
     // Move piece left
     movePieceLeft() {
-        if (!this.currentPiece || this.paused || this.gameOver || this.pendingClear || this.isContractReview) return;
+        if (!this.currentPiece || this.paused || this.gameOver || this.isContractReview) return;
         if (!this.checkCollision(this.currentPiece, this.currentPiece.x - 1, this.currentPiece.y, this.currentPiece.rotation)) {
             this.currentPiece.x--;
             audioManager.playSoundMove();
@@ -198,7 +191,7 @@ class Game {
 
     // Move piece right
     movePieceRight() {
-        if (!this.currentPiece || this.paused || this.gameOver || this.pendingClear || this.isContractReview) return;
+        if (!this.currentPiece || this.paused || this.gameOver || this.isContractReview) return;
         if (!this.checkCollision(this.currentPiece, this.currentPiece.x + 1, this.currentPiece.y, this.currentPiece.rotation)) {
             this.currentPiece.x++;
             audioManager.playSoundMove();
@@ -207,7 +200,7 @@ class Game {
 
     // Rotate piece
     rotatePiece() {
-        if (!this.currentPiece || this.paused || this.gameOver || this.pendingClear || this.isContractReview) return;
+        if (!this.currentPiece || this.paused || this.gameOver || this.isContractReview) return;
         const newRotation = (this.currentPiece.rotation + 1) % this.currentPiece.shapes.length;
 
         if (!this.checkCollision(this.currentPiece, this.currentPiece.x, this.currentPiece.y, newRotation)) {
@@ -216,9 +209,9 @@ class Game {
         }
     }
 
-    // Soft drop - accelerate falling (gradual, not instant)
+    // Soft drop - accelerate falling
     startSoftDrop() {
-        if (this.pendingClear || this.isContractReview) return;
+        if (this.isContractReview) return;
         this.softDropActive = true;
         this.isDropping = true;
     }
@@ -229,9 +222,9 @@ class Game {
         this.isDropping = false;
     }
 
-    // Hard drop - instant to bottom (for spacebar or other control)
+    // Hard drop - instant to bottom
     dropPieceToBottom() {
-        if (!this.currentPiece || this.paused || this.gameOver || this.pendingClear || this.isContractReview) return;
+        if (!this.currentPiece || this.paused || this.gameOver || this.isContractReview) return;
         while (!this.checkCollision(this.currentPiece, this.currentPiece.x, this.currentPiece.y + 1, this.currentPiece.rotation)) {
             this.currentPiece.y++;
         }
@@ -266,7 +259,7 @@ class Game {
 
         audioManager.playSoundLock();
 
-        // Check for line clears
+        // Immediately resolve completed lines without freezing input or gravity
         this.clearLines();
 
         // Get next piece
@@ -280,83 +273,64 @@ class Game {
         }
     }
 
-    // Clear completed lines and award points
+    // Clear completed lines immediately and launch non-blocking shipment visuals
     clearLines() {
         const linesCleared = [];
 
-        // Find completed lines
+        // Find completed lines from bottom to top
         for (let y = this.BOARD_HEIGHT - 1; y >= 0; y--) {
-            const isLineFull = this.board[y].every(cell => cell !== null);
-            if (isLineFull) {
+            if (this.board[y].every(cell => cell !== null)) {
                 linesCleared.push(y);
             }
         }
 
         if (linesCleared.length === 0) return;
 
-        // Sort in descending order to avoid index shifting issues
-        // We must delete from bottom to top so indices don't change
+        // Ensure descending order before splicing
         linesCleared.sort((a, b) => b - a);
 
-        const startedAt = Date.now();
+        const clearedAt = Date.now();
         const shipmentDuration = 2200;
-        this.pendingClear = {
-            lines: linesCleared,
-            startedAt: startedAt,
-            duration: shipmentDuration,
-            linesCount: linesCleared.length
-        };
 
+        // Trigger non-blocking background steamboat animation & audio
         this.lastShipment = {
             type: 'boat',
             linesCount: linesCleared.length,
-            startedAt: startedAt,
+            startedAt: clearedAt,
             duration: shipmentDuration
         };
 
         audioManager.playSoundShipment(linesCleared.length);
-
-        // Play appropriate sound
         if (linesCleared.length === 4) {
-            audioManager.playSoundStacker(); // Special sound for Stacker!
+            audioManager.playSoundStacker();
         } else {
             audioManager.playSoundLineClear();
         }
 
-    }
-
-    finalizePendingClear() {
-        if (!this.pendingClear) return;
-
-        const linesCleared = [...this.pendingClear.lines];
-        const clearedAt = Date.now();
-        this.pendingClear = null;
-
-        // Remove cleared lines starting from bottom
+        // Remove cleared lines immediately so there is zero input/gameplay lag
         linesCleared.forEach(y => {
             this.board.splice(y, 1);
         });
 
-        // Add new empty lines at the top for each cleared line
+        // Add empty rows at the top
         for (let i = 0; i < linesCleared.length; i++) {
             this.board.unshift(new Array(this.BOARD_WIDTH).fill(null));
         }
 
-        // Track cleared lines for flash effect after shipment leaves.
+        // Track cleared rows for brief flash effect
         this.lastClearedLines = linesCleared;
         this.lastClearedTime = clearedAt;
 
-        // Award points based on Stacker bonus
+        // Award points based on shipment size
         const pointsPerLine = {
             1: 40,
             2: 100,
             3: 300,
-            4: 1200 // Stacker bonus!
+            4: 1200
         };
-
         const pointsAwarded = pointsPerLine[linesCleared.length] || 0;
 
-        // Instant premium payouts for efficient multi-line shipments.
+        // Instant premium payouts for efficient multi-line shipments
         const instantBonusByLines = {
             2: 500,
             3: 1500,
@@ -379,7 +353,7 @@ class Game {
             this.contractStats.fullLoadShipments += 1;
         }
 
-        // Create line clear message
+        // Line clear popup banner
         let message = '';
         let bonusStatus = '';
         if (linesCleared.length === 1) {
@@ -404,13 +378,13 @@ class Game {
         };
         this.lastClearMessageTime = clearedAt;
 
-        // Increase level logic (progressive requirements)
+        // Level progression
         let leveledUp = false;
         if (this.currentLevelLines >= this.linesToNextLevel) {
-            this.currentLevelLines = 0; // Reset, do not carry over overflow lines
+            this.currentLevelLines = 0;
             this.level++;
-            this.linesToNextLevel += 1; // Requirement goes up by only 1 instead of 2
-            this.dropInterval = Math.max(200, 800 - (this.level - 1) * 50); // Speed increases with level
+            this.linesToNextLevel += 1;
+            this.dropInterval = Math.max(200, 800 - (this.level - 1) * 50);
             leveledUp = true;
         }
 
@@ -421,7 +395,6 @@ class Game {
                 reachedMaxLevel: this.level >= this.maxLevel,
                 ...this.contractStats
             });
-            return;
         }
     }
 
@@ -467,22 +440,13 @@ class Game {
     update(currentTime) {
         if (this.gameOver || this.paused || this.isContractReview) return;
 
-        if (this.pendingClear) {
-            if (Date.now() - this.pendingClear.startedAt >= this.pendingClear.duration) {
-                this.finalizePendingClear();
-            }
-            return;
-        }
-
         // Determine the effective drop interval
         const effectiveInterval = this.softDropActive ? this.dropInterval / 3 : this.dropInterval;
 
         if (currentTime - this.lastDropTime > effectiveInterval) {
-            // Try to move piece down
             if (!this.checkCollision(this.currentPiece, this.currentPiece.x, this.currentPiece.y + 1, this.currentPiece.rotation)) {
                 this.currentPiece.y++;
             } else {
-                // Piece can't move down, place it
                 this.placePiece();
             }
             this.lastDropTime = currentTime;
