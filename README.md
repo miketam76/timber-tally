@@ -12,10 +12,11 @@ All trademarks and registered trademarks are the property of their respective ow
 
 ## Features
 
-- 💵 **Earnings System** - Contract bonuses add to your final total
-- 🎮 **Responsive Controls** - Keyboard, desktop hardware gamepad setup, plus a mobile on-screen gamepad
+- 💵 **Earnings System** - Contract bonuses and instant shipment premiums add to your final ledger total
+- 🦫 **Expressive River Art** - Detailed Chuck the Beaver character animations, cross-hatched paddle tail, and non-blocking steamboat timber shipments
+- 🎮 **Responsive Controls** - Zero-lag line clears with keyboard, desktop hardware gamepad setup, and a mobile on-screen gamepad
 - 👻 **Ghost Piece Assist** - Optional landing preview showing where your current log stack will land
-- 🔊 **Sound Effects** - Audio feedback with mute toggle
+- 🎹 **Multi-Voice 1800s Soundtrack** - Procedural Web Audio tack-piano, folk fiddle, and stride-bass tracks with sound effects and mute toggle
 - 💾 **Local Leaderboard** - High scores saved to browser storage
 - ⏸️ **Pause/Resume** - Play at your own pace
 - 📱 **Mobile-Friendly** - Sidebar HUD and bottom gamepad for touch play
@@ -40,12 +41,12 @@ If you reach **Level 20** (the final level) and earn over **$1000**, you'll unlo
 
 ## How to Play
 
-At the start screen, choose your music, toggle ghost-piece assist, review the controls, or open About to see the story artwork and background. Click the START SHIFT button to begin the run.
+At the start screen, choose your music, toggle ghost-piece assist, review the controls, or open About to see the story artwork and background. Click the **START SHIFT** button to begin the run.
 
 ### Controls
 
 **Desktop Keyboard:**
-- `←` / `→` or `A` / `D` (or `WASD`) - Move log left/right
+- `←` / `→` or `A` / `D` - Move log left/right
 - `↑` / `W` / `X` - Rotate log
 - `↓` / `S` - Soft drop (accelerated falling)
 - `SPACE` - Hard drop (instant to bottom)
@@ -58,7 +59,7 @@ At the start screen, choose your music, toggle ghost-piece assist, review the co
 
 **Ghost Piece Assist:**
 - Use the **GHOST: ON/OFF** button on the start screen or the ghost icon in the in-game HUD to show or hide the landing preview
-- The setting is saved for next time, so players who prefer the original Tetrix-like feel can leave it off
+- The setting is saved for next time, so players who prefer the classic falling-block feel can leave it off
 
 **Mobile Gamepad:**
 - **D-pad Left/Right** - Move piece left/right (hold to repeat)
@@ -95,7 +96,7 @@ These are paid instantly when the clear happens:
 
 1. Logs float down from the top of the river
 2. Complete horizontal lines to fulfill a shipment order
-3. Cleared stacks are hauled off to a waiting delivery vehicle
+3. Cleared stacks collapse immediately without interrupting gameplay while a steamboat hauls the shipment downriver
 4. Speed increases with each contract level
 5. High scores are automatically saved to your browser
 
@@ -115,12 +116,11 @@ If you prefer Node.js, you can use any static file server such as `npx serve` or
 
 - `index.html` - Game structure, start screen, and story/about modal
 - `styles.css` - Styling, layout, and artwork
-- `game.js` - Core game logic, contracts, scoring, and line handling
-- `ui.js` - Canvas rendering, overlays, and input handling
-- `audio.js` - Sound effects using Web Audio API
-- `music.js` - Procedural music themes
-- `storage.js` - Leaderboard persistence with localStorage
-- `storage.js` - Leaderboard persistence with localStorage (uses localStorage key `TimberTally_leaderboard`; legacy `Stacker_leaderboard` will be migrated automatically)
+- `game.js` - Core game logic, contracts, scoring, and instant line-clear handling
+- `ui.js` - Offscreen sprite caching, canvas rendering, Chuck the Beaver animations, overlays, and input handling
+- `audio.js` - Hardware-scheduled Web Audio sound effects
+- `music.js` - Multi-voice Web Audio lookahead music synthesizer
+- `storage.js` - Leaderboard persistence with localStorage (uses key `TimberTally_leaderboard`; legacy `Stacker_leaderboard` migrates automatically)
 
 ## Browser Support
 
@@ -138,55 +138,57 @@ Hardware gamepad support uses the standard browser Gamepad API, which is best su
 2. **Aim for full loads** - Bigger clears earn the largest contract bonuses
 3. **Speed matters** - Higher contracts move faster and raise the pressure
 4. **Mobile gameplay** - Use the bottom gamepad controls; hold directional buttons for smoother movement
-5. **Desktop gamepad setup** - If you're using a controller, map it from the start screen before pressing START SHIFT
-6. **Music selection** - Choose your music theme before starting the game!
+5. **Desktop gamepad setup** - If you're using a controller, map it from the start screen before pressing **START SHIFT**
+6. **Music selection** - Choose your music theme before starting the game or switch anytime via the HUD music button!
 
 ## Music & Audio
 
-The game includes a **procedurally generated music system** with 3 selectable themes. No external files needed - the music is created in real-time using the Web Audio API!
+The game includes a **procedurally generated multi-voice music engine** with 3 selectable themes. No external audio files are needed—the music is synthesized in real time using the Web Audio API!
 
-Note: Some browsers (notably mobile Safari and other mobile browsers) require a user interaction (click/tap) before the Web Audio API will produce sound. If you don't hear audio immediately, interact with the page (for example, press the START SHIFT button or tap the screen) to enable sound.
+Note: Some browsers (notably mobile Safari and other mobile browsers) require a user interaction (click/tap) before the Web Audio API will produce sound. If you don't hear audio immediately, interact with the page (for example, press the **START SHIFT** button or tap the screen) to enable sound.
 
 ### 🎵 Music Themes
 
-- **🎹 Morning Whistle** - Early-morning ragtime-inspired melody
-- **🎻 River Driver Jig** - Energetic logging folk rhythm
-- **⚙️ Sawmill Scramble** - Fast stride-piano industrial drive
+- **🎹 Morning Whistle** - Syncopated ragtime lead with stride-piano bass and chord accompaniment
+- **🎻 River Driver Jig** - Energetic 6/8 logging folk fiddle melody with acoustic chord accompaniment
+- **⚙️ Sawmill Scramble** - Fast industrial stride piano in A minor
 
-Music speeds up dynamically with difficulty levels (up to 1.5x speed) for extra intensity!
+Music speeds up dynamically with difficulty levels (up to 1.45x speed) for extra intensity!
 
 ### How It Works
 
-The music system generates authentic 8-bit chiptune melodies using:
-- **Square wave oscillators** for that classic retro sound
-- **Real-time procedural composition** with note sequences
-- **Dynamic tempo adjustment** based on game level
-- **Automatic looping** for continuous background music
+The music system synthesizes authentic 19th-century acoustic timbres using:
+- **Detuned dual-oscillator tack piano** voices routed through a warm low-pass filter and dynamics compressor
+- **Vibrato-modulated folk fiddle** and **stride bass** accompaniment tracks
+- **Web Audio lookahead scheduler** synchronized to hardware `AudioContext.currentTime` for drift-free rhythm
+- **Dynamic tempo adjustment** based on contract level
 
 ### Customization
 
-Want to modify the music? Edit the melody sequences in `music.js`:
+Want to modify the music? Edit the track arrangements in `music.js`:
 
 ```javascript
-// Morning Whistle melody (in music.js):
-morningWhistleMelody() {
-    return [
-        { pitch: 'C4', duration: 1, volume: 0.18 },
-        { pitch: 'E4', duration: 0.5, volume: 0.15 },
-        { pitch: 'G4', duration: 0.5, volume: 0.18 },
+// Morning Whistle tracks (in music.js):
+morningWhistleTracks() {
+    const lead = [
+        { p: 'E4', d: 0.5 },
+        { p: 'G4', d: 0.5 },
+        { p: 'A4', d: 0.5 },
+        { p: 'C5', d: 0.75 },
         // ... more notes
     ];
+    // ... stride accompaniment
 }
 ```
 
-Change `pitch` values (note names), `duration` (beat length), or `volume` to customize the sound!
+Change `p` values (note names or chord arrays), `d` (beat duration), `v` (voice: `'piano'`, `'bass'`, `'fiddle'`, or `'pluck'`), or `vol` to customize the arrangement!
 
 ## Performance
 
-- Optimized canvas rendering for smooth gameplay
-- Efficient Web Audio API usage for procedural music
-- Minimal CPU usage, works well on older devices
-- No external dependencies - pure vanilla JavaScript
+- Offscreen `<canvas>` sprite and river backdrop caching for smooth 60fps rendering
+- Non-blocking line clears and throttled HUD DOM updates for zero gameplay stutter
+- Lookahead Web Audio scheduling with automatic oscillator cleanup
+- No external dependencies — pure vanilla HTML, CSS, and JavaScript
 
 ## Future Ideas
 
@@ -196,43 +198,42 @@ Change `pitch` values (note names), `duration` (beat length), or `volume` to cus
 - Sound effect options (8-bit vs. modern)
 - Tutorials or challenging modes
 
-
 ## Endings & Testing
 
 This build includes three distinct narrative endings selected by a combination of final earnings and which contracts (levels) you passed. Earnings are displayed as dollars at $0.01 per point.
 
-- **Ending 1** (Humble Hauler): final earnings **$250–$450** (inclusive). Player must have passed **Level 9** to see this ending.
-- **Ending 2** (Seasoned Shipper): final earnings **$450–$1,000** (inclusive). Player must have passed **Level 9** to see this ending.
-- **Ending 3** (Legend of the Woods): final earnings **over $1,000**. Player must have reached at least **Level 14** to see this ending.
+- **Ending 1** (Humble Hauler): final earnings **$250–$450** (inclusive). Player must have passed **Level 9** (`level > 9`) to see this ending.
+- **Ending 2** (Seasoned Shipper): final earnings **$450–$1,000** (inclusive). Player must have passed **Level 9** (`level > 9`) to see this ending.
+- **Ending 3** (Legend of the Woods): final earnings **over $1,000**. Player must have passed **Level 14** (`level > 14`) to see this ending.
 
 ### BEST TIMBER TALLY EVER Achievement
 
 Reach **Level 20** with over **$1,000** earned to unlock the **"BEST TIMBER TALLY EVER!"** title on your final score.
 
-These endings are enforced in `ui.js` (chooseEndingVariant) and require both the dollar thresholds and the level progress conditions above.
+These endings are enforced in `ui.js` (`chooseEndingVariant`) and require both the dollar thresholds and the level progress conditions above.
 
-If you'd like to test them quickly while running the game (for example using VS Code's Go Live):
+If you'd like to test them quickly while running the game (for example using VS Code's Live Server):
 
-1. Open the game page in your browser and open DevTools (F12).
+1. Open the game page in your browser and open DevTools (`F12`).
 2. Paste the helper below into the Console and run it once:
 
 ```javascript
 function forceEnding(variant) {
-    // Points chosen to meet the new dollar+level rules. Points = dollars * 100
+    // Points chosen to meet the dollar + level rules (Points = dollars * 100)
     const scoreByVariant = {
-        tradition: 20000, // $200 -> between $100 and $450
-        expansion: 60000, // $600 -> between $450 and $1000
-        township: 150000 // $1500 -> > $1000
+        tradition: 30000, // $300 -> between $250 and $450
+        expansion: 60000, // $600 -> between $450 and $1,000
+        township: 150000  // $1,500 -> over $1,000
     };
     if (!gameUI || !game) return console.error('gameUI/game not found');
 
     // Set a matching `game.level` for the chosen variant so the level checks pass
     if (variant === 'tradition') {
-        game.level = 10; // passed level 9
+        game.level = 10; // requires level > 9
     } else if (variant === 'expansion') {
-        game.level = 10; // passed level 9
+        game.level = 10; // requires level > 9
     } else if (variant === 'township') {
-        game.level = 13; // minimum required for Township
+        game.level = 15; // requires level > 14
     }
 
     game.score = scoreByVariant[variant];
@@ -255,9 +256,7 @@ gameUI.dismissContractSummary();
 ```
 
 Files & hooks:
-- Ending selection logic: `ui.js` (chooseEndingVariant / startEndingSequence)
-- Contract summary flow: `game.js` (triggerContractSummary / resumeAfterContractSummary)
-
-If you want a small debug UI to switch endings without the console I can add it as a temporary overlay.
+- Ending selection logic: `ui.js` (`chooseEndingVariant` / `startEndingSequence`)
+- Contract summary flow: `game.js` (`triggerContractSummary` / `resumeAfterContractSummary`)
 
 Enjoy! 🎮
